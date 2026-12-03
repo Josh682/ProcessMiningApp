@@ -41,7 +41,7 @@ GLOBAL_STYLESHEET = f"""
 /* Global Reset & Base Typography */
 QWidget {{
     color: {COLOR_TEXT_PRIMARY};
-    font-family: "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
+    font-family: "-apple-system", "BlinkMacSystemFont", "Helvetica Neue", "Arial", sans-serif;
     font-size: 13px;
 }}
 

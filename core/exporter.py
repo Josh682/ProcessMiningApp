@@ -6,6 +6,7 @@ Pure Python domain layer — Zero Qt / GUI imports!
 from __future__ import annotations
 
 import csv
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +18,9 @@ from core.models import (
     EXERCISE_CODES,
     AnalysisResult,
     CSVExportIOError,
+    DiscoveryResult,
     ExportPrerequisiteError,
+    ModelEvaluationResult,
 )
 
 # Canonical column ordering per exercise for cases_<exercise_code>.csv
@@ -283,4 +286,86 @@ def export_filtered_cases_csv(
         raise CSVExportIOError(target_path, detail=str(exc)) from exc
 
     return target_path
+
+
+def export_discovery_report_json(
+    discovery: DiscoveryResult,
+    evaluation: ModelEvaluationResult | None,
+    output_path: str | Path,
+) -> Path:
+    """Export discovery metadata, Petri net summary, soundness, and metrics atomically as JSON."""
+    target_path = Path(output_path).resolve()
+    temp_path = target_path.with_name(f"{target_path.name}.tmp")
+
+    payload: dict[str, Any] = {
+        "exported_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "dataset_filename": Path(discovery.dataset_filename).name,
+        "pm4py_version": discovery.pm4py_version,
+        "algorithm": discovery.algorithm_label,
+        "parameters": discovery.parameters_label,
+        "scope": {
+            "is_subset": discovery.is_subset,
+            "subset_label": discovery.subset_label,
+            "evaluated_cases": discovery.evaluated_cases,
+            "evaluated_events": discovery.evaluated_events,
+            "evaluated_activities": discovery.evaluated_activities,
+            "total_dataset_cases": discovery.total_dataset_cases,
+        },
+        "discovery_time_sec": round(discovery.discovery_time_sec, 6),
+        "renderer_backend": discovery.renderer_backend,
+        "petri_net_summary": {
+            "places_count": discovery.summary.places_count,
+            "transitions_count": discovery.summary.transitions_count,
+            "visible_transitions_count": discovery.summary.visible_transitions_count,
+            "silent_transitions_count": discovery.summary.silent_transitions_count,
+            "arcs_count": discovery.summary.arcs_count,
+            "initial_marking": list(discovery.summary.initial_marking_labels),
+            "final_marking": list(discovery.summary.final_marking_labels),
+        },
+        "evaluation": None,
+    }
+
+    if evaluation is not None:
+        def _metric_dict(m: Any) -> dict[str, Any]:
+            return {
+                "value": round(m.value, 6) if m.value is not None else None,
+                "display": f"{m.value:.4f}" if m.value is not None else "N/A",
+                "details": m.details,
+                "error_reason": m.error_reason,
+                "duration_sec": round(m.duration_sec, 6),
+            }
+
+        payload["evaluation"] = {
+            "total_eval_time_sec": round(evaluation.total_eval_time_sec, 6),
+            "soundness": {
+                "status": evaluation.soundness.status.value,
+                "raw_is_sound": evaluation.soundness.raw_is_sound,
+                "summary_text": evaluation.soundness.summary_text,
+                "error_reason": evaluation.soundness.error_reason,
+                "duration_sec": round(evaluation.soundness.duration_sec, 6),
+            },
+            "metrics": {
+                "fitness": _metric_dict(evaluation.fitness),
+                "precision": _metric_dict(evaluation.precision),
+                "generalization": _metric_dict(evaluation.generalization),
+                "simplicity": _metric_dict(evaluation.simplicity),
+            },
+        }
+
+    try:
+        temp_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(temp_path, target_path)
+    except (PermissionError, OSError) as exc:
+        if temp_path.exists():
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise CSVExportIOError(target_path, detail=str(exc)) from exc
+
+    return target_path
+
 

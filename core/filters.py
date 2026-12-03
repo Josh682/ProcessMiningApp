@@ -232,8 +232,13 @@ def evaluate_attribute_filter(
     if attr not in raw_df.columns:
         return set()
 
-    matching_rows = raw_df[raw_df[attr].isin(rule.selected_values)]
-    matching_cases: set[str] = set(matching_rows["case:concept:name"].dropna().unique())
+    series_non_na = raw_df[attr].dropna()
+    if series_non_na.empty:
+        return set()
+
+    selected_set = {str(v).strip() for v in rule.selected_values}
+    matched_idx = series_non_na.index[series_non_na.astype(str).str.strip().isin(selected_set)]
+    matching_cases: set[str] = set(raw_df.loc[matched_idx, "case:concept:name"].dropna().unique())
     return matching_cases
 
 
@@ -487,6 +492,7 @@ def apply_filter_stack(
         has_lifecycle=dataset.overview.has_lifecycle,
         has_resource=dataset.overview.has_resource,
         warnings=dataset.overview.warnings,
+        unique_activities=int(len(activity_freq_df)),
     )
 
     filtered_dataset = LoadedDataset(

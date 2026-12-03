@@ -1,4 +1,4 @@
-"""Main entry point for BPIC17 Event Log Analyzer desktop application."""
+"""Main entry point for Process Mining Studio desktop application."""
 
 import sys
 
@@ -9,9 +9,9 @@ from ui.theme import apply_light_theme
 
 
 def main() -> None:
-    """Launch BPIC17 Event Log Analyzer PySide6 application."""
+    """Launch Process Mining Studio PySide6 application."""
     app = QApplication(sys.argv)
-    app.setApplicationName("BPIC17 Event Log Analyzer")
+    app.setApplicationName("Process Mining Studio")
     app.setOrganizationName("Datmin")
 
     # Enforce High-Contrast Light Theme (overrides OS dark mode for tables & inputs)

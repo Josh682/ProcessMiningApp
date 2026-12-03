@@ -136,6 +136,7 @@ def make_dataset_from_records(
         has_lifecycle=has_lifecycle,
         has_resource=has_resource,
         warnings=(),
+        unique_activities=int(len(activity_freq_df)),
     )
 
     return LoadedDataset(

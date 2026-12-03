@@ -165,6 +165,17 @@ class AddFilterDialog(QDialog):
             self.combo_attr_name.addItem("Resource (org:resource)", "org:resource")
         if self._dataset.overview.has_lifecycle:
             self.combo_attr_name.addItem("Lifecycle (lifecycle:transition)", "lifecycle:transition")
+        standard_skip = {
+            "case:concept:name",
+            "concept:name",
+            "time:timestamp",
+            "org:resource",
+            "lifecycle:transition",
+            "_orig_idx",
+        }
+        for attr_name in self._dataset.overview.detected_attributes:
+            if attr_name not in standard_skip and attr_name in self._dataset.raw_df.columns:
+                self.combo_attr_name.addItem(attr_name, attr_name)
         self.combo_attr_name.currentIndexChanged.connect(self._populate_attribute_values)
         attr_row.addWidget(self.combo_attr_name, stretch=1)
         layout.addLayout(attr_row)

@@ -132,6 +132,7 @@ def build_loaded_dataset(file_path: str | Path) -> LoadedDataset:
         has_lifecycle=has_lifecycle,
         has_resource=has_resource,
         warnings=tuple(warnings_list),
+        unique_activities=int(len(activity_freq_df)),
     )
 
     return LoadedDataset(

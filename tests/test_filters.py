@@ -285,11 +285,11 @@ def test_filter_builder_page_and_main_window_integration(
     assert len(page._rules) == 0
     assert page.table_model.rowCount() == len(edge_cases_dataset.case_summary_df)
 
-    # MainWindow navigation integration
+    # MainWindow navigation integration (6 Tahap 1 pages + DiscoveryPage in Tahap 2 = 7)
     win = MainWindow()
     win._on_import_succeeded(edge_cases_dataset)
-    assert len(win.nav_buttons) == 6
-    assert win.stacked_widget.count() == 6
+    assert len(win.nav_buttons) == 7
+    assert win.stacked_widget.count() == 7
 
     # Navigate to Filter Builder
     win._navigate_to_page(5)

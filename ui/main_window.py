@@ -30,15 +30,24 @@ from PySide6.QtWidgets import (
 )
 
 from core.exporter import export_summary_csv
-from core.models import AnalysisResult, CSVExportIOError, LoadedDataset
+from core.models import (
+    AnalysisResult,
+    CSVExportIOError,
+    DiscoveryConfig,
+    DiscoveryResult,
+    LoadedDataset,
+    ModelEvaluationResult,
+)
+from core.petri_net_renderer import find_graphviz_dot
 from ui.pages.case_explorer_page import CaseExplorerPage
+from ui.pages.discovery_page import DiscoveryPage
 from ui.pages.ex11_7_page import Ex11_7Page
 from ui.pages.ex11_15_18_page import Ex11_15_18Page
 from ui.pages.ex11_22_page import Ex11_22Page
 from ui.pages.filter_page import FilterBuilderPage
 from ui.pages.overview_page import OverviewPage
 from ui.theme import apply_light_theme
-from ui.workers import AnalysisWorker, ImportWorker
+from ui.workers import AnalysisWorker, DiscoveryWorker, EvaluationWorker, ImportWorker
 
 
 class AppState(StrEnum):
@@ -48,6 +57,8 @@ class AppState(StrEnum):
     LOADING_XES = "LOADING_XES"
     DATASET_READY = "DATASET_READY"
     RUNNING_ANALYSIS = "RUNNING_ANALYSIS"
+    RUNNING_DISCOVERY = "RUNNING_DISCOVERY"
+    RUNNING_EVALUATION = "RUNNING_EVALUATION"
     RESULTS_READY = "RESULTS_READY"
     EXPORTING_CSV = "EXPORTING_CSV"
 
@@ -57,8 +68,8 @@ class AboutDialog(QDialog):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("About — BPIC17 Event Log Analyzer")
-        self.setFixedSize(540, 420)
+        self.setWindowTitle("About — Process Mining Studio")
+        self.setFixedSize(560, 440)
         self._init_ui()
 
     def _init_ui(self) -> None:
@@ -66,13 +77,21 @@ class AboutDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
-        title = QLabel("BPIC17 Event Log Analyzer")
+        title = QLabel("Process Mining Studio")
         title.setStyleSheet("font-size: 18px; font-weight: bold; color: #0F172A;")
         layout.addWidget(title)
 
-        subtitle = QLabel("Standalone, 100% Offline Process Mining & Analytic Engine (Bab 11)")
+        subtitle = QLabel(
+            "General-Purpose Event Log Analytics, Process Discovery & Quality Evaluation (PM4Py)"
+        )
+        subtitle.setWordWrap(True)
         subtitle.setStyleSheet("font-size: 12px; color: #475569;")
         layout.addWidget(subtitle)
+
+        dot_path = find_graphviz_dot()
+        graphviz_status = (
+            f"Terdeteksi ({dot_path})" if dot_path else "Tidak ditemukan (SVG Fallback)"
+        )
 
         # Diagnostics text
         self.info_text = (
@@ -82,6 +101,7 @@ class AboutDialog(QDialog):
             f"Pandas Version: {pd.__version__}\n"
             f"NumPy Version: {np.__version__}\n"
             f"PySide6 (Qt) Version: {PySide6.__version__}\n"
+            f"Graphviz (dot): {graphviz_status}\n"
             f"Architecture: 64-bit Offline Engine\n"
             f"Single-Parse In-Memory Cache: Active\n"
             f"Deterministic Sorting (_orig_idx): Enforced\n"
@@ -128,9 +148,11 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("BPIC17 Event Log Analyzer — Bab 11 Analytics & Case Explorer")
+        self.setWindowTitle(
+            "Process Mining Studio — Event Log Analytics & Process Discovery (PM4Py)"
+        )
         self.setMinimumSize(1200, 760)
-        self.resize(1366, 840)
+        self.resize(1380, 860)
 
         # Internal Session State
         self._state: AppState = AppState.EMPTY_IDLE
@@ -183,6 +205,7 @@ class MainWindow(QMainWindow):
         self.page_11_22 = Ex11_22Page()
         self.page_case_explorer = CaseExplorerPage()
         self.page_filter_builder = FilterBuilderPage()
+        self.page_discovery = DiscoveryPage()
 
         self.stacked_widget.addWidget(self.page_overview)        # Index 0
         self.stacked_widget.addWidget(self.page_11_7)            # Index 1
@@ -190,6 +213,7 @@ class MainWindow(QMainWindow):
         self.stacked_widget.addWidget(self.page_11_22)           # Index 3
         self.stacked_widget.addWidget(self.page_case_explorer)   # Index 4
         self.stacked_widget.addWidget(self.page_filter_builder)  # Index 5
+        self.stacked_widget.addWidget(self.page_discovery)       # Index 6
 
         # Wire Drill-Down Navigation Signals to Case Explorer
         self.page_overview.request_case_drilldown.connect(self._handle_drilldown)
@@ -197,6 +221,10 @@ class MainWindow(QMainWindow):
         self.page_11_15_18.request_case_drilldown.connect(self._handle_drilldown)
         self.page_11_22.request_case_drilldown.connect(self._handle_drilldown)
         self.page_filter_builder.request_case_drilldown.connect(self._handle_drilldown)
+
+        # Wire Stage 2 Discovery & Evaluation Signals
+        self.page_discovery.request_run_discovery.connect(self._start_discovery)
+        self.page_discovery.request_run_evaluation.connect(self._start_evaluation)
 
         body_layout.addWidget(self.stacked_widget, stretch=1)
         root_layout.addLayout(body_layout, stretch=1)
@@ -241,13 +269,14 @@ class MainWindow(QMainWindow):
 
         layout.addStretch()
 
-        # Action Buttons
+        # Action Buttons (single primary accent on Import XES; secondary neutral for Run Analysis)
         self.btn_run_analysis = QPushButton("Run Analysis")
         self.btn_run_analysis.setStyleSheet(
-            "QPushButton { background-color: #059669; color: white; font-weight: bold; "
-            "padding: 8px 16px; border-radius: 6px; font-size: 13px; } "
-            "QPushButton:hover { background-color: #047857; } "
-            "QPushButton:disabled { background-color: #E2E8F0; color: #94A3B8; }"
+            "QPushButton { background-color: #FFFFFF; color: #0F172A; font-weight: 600; "
+            "border: 1px solid #CBD5E1; padding: 8px 16px; border-radius: 6px; font-size: 13px; } "
+            "QPushButton:hover { background-color: #F1F5F9; border-color: #94A3B8; } "
+            "QPushButton:disabled { background-color: #F8FAFC; color: #94A3B8; "
+            "border-color: #E2E8F0; }"
         )
         self.btn_run_analysis.clicked.connect(self._on_run_analysis_clicked)
         layout.addWidget(self.btn_run_analysis)
@@ -287,51 +316,66 @@ class MainWindow(QMainWindow):
 
     def _create_sidebar(self) -> QWidget:
         sidebar = QFrame()
-        sidebar.setFixedWidth(230)
+        sidebar.setFixedWidth(240)
         sidebar.setStyleSheet(
             "background-color: #F8FAFC; border-right: 1px solid #E2E8F0; padding: 12px 8px;"
         )
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(8, 16, 8, 16)
-        layout.setSpacing(6)
-
-        nav_title = QLabel("NAVIGASI")
-        nav_title.setStyleSheet(
-            "font-size: 11px; font-weight: bold; color: #94A3B8; "
-            "padding-left: 8px; margin-bottom: 4px;"
-        )
-        layout.addWidget(nav_title)
+        layout.setContentsMargins(12, 16, 12, 16)
+        layout.setSpacing(4)
 
         self.nav_buttons: list[QPushButton] = []
-        nav_items = [
-            ("(1) Overview", 0),
-            ("(2) Exercise 11.7 (A–E)", 1),
-            ("(3) Ex 11.15 & 11.18", 2),
-            ("(4) Exercise 11.22", 3),
-            ("(5) Case Explorer", 4),
-            ("(6) Filter Builder (Disco)", 5),
-        ]
+        self._nav_buttons_by_index: dict[int, QPushButton] = {}
 
-        for text, index in nav_items:
-            btn = QPushButton(text)
-            btn.setCheckable(True)
-            btn.setFixedHeight(40)
-            btn.setStyleSheet(
-                "QPushButton { text-align: left; padding-left: 12px; border-radius: 6px; "
-                "font-size: 13px; color: #334155; border: none; font-weight: 500; } "
-                "QPushButton:hover { background-color: #E2E8F0; color: #0F172A; } "
-                "QPushButton:checked { background-color: #2563EB; color: white; "
-                "font-weight: bold; }"
+        btn_style = (
+            "QPushButton { text-align: left; padding: 0 12px; border-radius: 6px; "
+            "font-size: 13px; color: #334155; border: none; font-weight: 500; } "
+            "QPushButton:hover { background-color: #F1F5F9; color: #0F172A; } "
+            "QPushButton:checked { background-color: #EFF6FF; color: #1D4ED8; "
+            "font-weight: 600; border-left: 3px solid #2563EB; }"
+        )
+
+        def _add_section(title_text: str, items: list[tuple[str, int]], top_gap: int) -> None:
+            sec_lbl = QLabel(title_text)
+            sec_lbl.setStyleSheet(
+                f"font-size: 11px; font-weight: 600; color: #64748B; "
+                f"padding-left: 12px; margin-top: {top_gap}px; margin-bottom: 4px;"
             )
-            btn.clicked.connect(lambda checked, idx=index: self._navigate_to_page(idx))
-            self.nav_buttons.append(btn)
-            layout.addWidget(btn)
+            layout.addWidget(sec_lbl)
+            for text, index in items:
+                btn = QPushButton(text)
+                btn.setCheckable(True)
+                btn.setFixedHeight(36)
+                btn.setStyleSheet(btn_style)
+                btn.clicked.connect(lambda checked, idx=index: self._navigate_to_page(idx))
+                self.nav_buttons.append(btn)
+                self._nav_buttons_by_index[index] = btn
+                layout.addWidget(btn)
+
+        _add_section(
+            "Fitur Umum",
+            [
+                ("Overview && Status Log", 0),
+                ("Process Discovery", 6),
+                ("Case Explorer", 4),
+                ("Filter Builder (Disco)", 5),
+            ],
+            top_gap=4,
+        )
+        _add_section(
+            "Tahap 1 · BPIC17",
+            [
+                ("Exercise 11.7 (A–E)", 1),
+                ("Ex 11.15 && 11.18", 2),
+                ("Exercise 11.22", 3),
+            ],
+            top_gap=20,
+        )
 
         layout.addStretch()
 
-        # Check first nav item initially
-        if self.nav_buttons:
-            self.nav_buttons[0].setChecked(True)
+        if 0 in self._nav_buttons_by_index:
+            self._nav_buttons_by_index[0].setChecked(True)
 
         return sidebar
 
@@ -369,8 +413,8 @@ class MainWindow(QMainWindow):
     def _navigate_to_page(self, index: int) -> None:
         """Switch active page in stacked widget and update sidebar selection."""
         self.stacked_widget.setCurrentIndex(index)
-        for i, btn in enumerate(self.nav_buttons):
-            btn.setChecked(i == index)
+        for idx, btn in self._nav_buttons_by_index.items():
+            btn.setChecked(idx == index)
 
     def _apply_state(self, new_state: AppState) -> None:
         """Enforce single-active-worker and button states per state machine."""
@@ -386,6 +430,7 @@ class MainWindow(QMainWindow):
             self.btn_run_analysis.setEnabled(False)
             self.btn_reset_rerun.setEnabled(False)
             self.btn_export_summary.setEnabled(False)
+            self.page_discovery.set_busy(False)
             self.progress_bar.setValue(0)
             self.lbl_status.setText("Status: Ready (Belum ada dataset)")
             self.lbl_quick_stats.setText("Cases: - | Events: -")
@@ -400,6 +445,7 @@ class MainWindow(QMainWindow):
             self.btn_run_analysis.setEnabled(False)
             self.btn_reset_rerun.setEnabled(False)
             self.btn_export_summary.setEnabled(False)
+            self.page_discovery.set_busy(True)
 
         elif new_state == AppState.DATASET_READY:
             self.badge_status.setText("READY")
@@ -410,7 +456,8 @@ class MainWindow(QMainWindow):
             self.btn_import.setEnabled(True)
             self.btn_run_analysis.setEnabled(True)
             self.btn_reset_rerun.setEnabled(True)
-            self.btn_export_summary.setEnabled(False)
+            self.btn_export_summary.setEnabled(bool(self._results_cache))
+            self.page_discovery.set_busy(False)
             self.progress_bar.setValue(100)
             self.lbl_status.setText("Status: Dataset berhasil dimuat. Siap dianalisis.")
 
@@ -424,6 +471,31 @@ class MainWindow(QMainWindow):
             self.btn_run_analysis.setEnabled(False)
             self.btn_reset_rerun.setEnabled(False)
             self.btn_export_summary.setEnabled(False)
+            self.page_discovery.set_busy(True)
+
+        elif new_state == AppState.RUNNING_DISCOVERY:
+            self.badge_status.setText("DISCOVERY...")
+            self.badge_status.setStyleSheet(
+                "background-color: #EFF6FF; color: #1D4ED8; font-weight: bold; "
+                "padding: 4px 10px; border-radius: 4px; font-size: 11px;"
+            )
+            self.btn_import.setEnabled(False)
+            self.btn_run_analysis.setEnabled(False)
+            self.btn_reset_rerun.setEnabled(False)
+            self.btn_export_summary.setEnabled(False)
+            self.page_discovery.set_busy(True)
+
+        elif new_state == AppState.RUNNING_EVALUATION:
+            self.badge_status.setText("EVALUATING...")
+            self.badge_status.setStyleSheet(
+                "background-color: #EFF6FF; color: #1D4ED8; font-weight: bold; "
+                "padding: 4px 10px; border-radius: 4px; font-size: 11px;"
+            )
+            self.btn_import.setEnabled(False)
+            self.btn_run_analysis.setEnabled(False)
+            self.btn_reset_rerun.setEnabled(False)
+            self.btn_export_summary.setEnabled(False)
+            self.page_discovery.set_busy(True)
 
         elif new_state == AppState.RESULTS_READY:
             self.badge_status.setText("COMPLETED")
@@ -435,8 +507,9 @@ class MainWindow(QMainWindow):
             self.btn_run_analysis.setEnabled(True)
             self.btn_reset_rerun.setEnabled(True)
             self.btn_export_summary.setEnabled(True)
+            self.page_discovery.set_busy(False)
             self.progress_bar.setValue(100)
-            self.lbl_status.setText("Status: Analisis Bab 11 selesai. Hasil tersimpan di memori.")
+            self.lbl_status.setText("Status: Analisis selesai. Hasil tersimpan di memori.")
 
     def _on_import_clicked(self) -> None:
         """Handle Import XES button click with file picker dialog."""
@@ -445,7 +518,7 @@ class MainWindow(QMainWindow):
 
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Pilih File Event Log BPIC17",
+            "Pilih File Event Log XES (.xes / .xes.gz)",
             "",
             "XES Files (*.xes *.xes.gz);;All Files (*)",
         )
@@ -484,20 +557,27 @@ class MainWindow(QMainWindow):
         """Handle successful import: update session state and populate Overview."""
         self._dataset = dataset
         self._results_cache.clear()
+        self.lbl_file.setText(f"File: {dataset.overview.dataset_filename}")
 
-        # Populate Overview and Case Explorer
+        # Populate Overview, Discovery, Case Explorer, and Filter Builder
         self.page_overview.load_dataset(dataset)
+        self.page_discovery.set_dataset(dataset)
         self.page_case_explorer.set_dataset(dataset)
         self.page_filter_builder.set_dataset(dataset)
 
-        # Reset other pages
+        # Reset Tahap 1 analytical pages
         self.page_11_7.clear()
         self.page_11_15_18.clear()
         self.page_11_22.clear()
 
         # Update status bar stats
         ov = dataset.overview
-        self.lbl_quick_stats.setText(f"Cases: {ov.total_cases:,} | Events: {ov.total_events:,}")
+        unique_acts = (
+            ov.unique_activities if ov.unique_activities > 0 else len(dataset.activity_freq_df)
+        )
+        self.lbl_quick_stats.setText(
+            f"Cases: {ov.total_cases:,} | Events: {ov.total_events:,} | Acts: {unique_acts:,}"
+        )
 
         # Navigate to Overview page
         self._navigate_to_page(0)
@@ -511,8 +591,11 @@ class MainWindow(QMainWindow):
             f"Terjadi kesalahan saat memproses file event log:\n\n{user_msg}",
         )
         if self._dataset is not None:
-            self._apply_state(AppState.DATASET_READY)
+            self._apply_state(
+                AppState.RESULTS_READY if self._results_cache else AppState.DATASET_READY
+            )
         else:
+            self.lbl_file.setText("File: Tidak ada dataset")
             self._apply_state(AppState.EMPTY_IDLE)
 
     def _on_run_analysis_clicked(self) -> None:
@@ -579,6 +662,106 @@ class MainWindow(QMainWindow):
             f"Terjadi kesalahan saat menghitung analisis Bab 11:\n\n{user_msg}",
         )
         self._apply_state(AppState.DATASET_READY)
+
+    def _start_discovery(self, config: DiscoveryConfig) -> None:
+        """Start asynchronous Stage 2 process discovery in background QThread."""
+        if self._dataset is None:
+            return
+        if self._active_thread is not None and self._active_thread.isRunning():
+            return
+
+        self._apply_state(AppState.RUNNING_DISCOVERY)
+
+        self._active_thread = QThread()
+        self._active_worker = DiscoveryWorker(self._dataset, config)
+        self._active_worker.moveToThread(self._active_thread)
+
+        self._active_thread.started.connect(self._active_worker.run)
+        self._active_worker.progress_updated.connect(self._on_worker_progress)
+        self._active_worker.discovery_succeeded.connect(self._on_discovery_succeeded)
+        self._active_worker.discovery_failed.connect(self._on_discovery_failed)
+
+        self._active_worker.discovery_succeeded.connect(self._active_thread.quit)
+        self._active_worker.discovery_failed.connect(self._active_thread.quit)
+        self._active_thread.finished.connect(self._cleanup_active_thread)
+
+        self._active_thread.start()
+
+    def _on_discovery_succeeded(self, result: DiscoveryResult) -> None:
+        """Display Stage 2 discovery result and restore ready state."""
+        self.page_discovery.set_discovery_result(result)
+        self._apply_state(
+            AppState.RESULTS_READY if self._results_cache else AppState.DATASET_READY
+        )
+        self.lbl_status.setText(
+            f"Status: Discovery {result.algorithm_label} selesai "
+            f"({result.discovery_time_sec:.3f} dtk)."
+        )
+
+    def _on_discovery_failed(self, err_code: str, user_msg: str) -> None:
+        """Clear stale discovery outputs and display failure dialog."""
+        self.page_discovery.set_discovery_failed(err_code, user_msg)
+        QMessageBox.critical(
+            self,
+            f"Gagal Process Discovery ({err_code})",
+            f"Terjadi kesalahan saat menjalankan process discovery:\n\n{user_msg}",
+        )
+        self._apply_state(
+            AppState.RESULTS_READY if self._results_cache else AppState.DATASET_READY
+        )
+        self.lbl_status.setText(f"Status: Process discovery gagal ({err_code}).")
+
+    def _start_evaluation(self, discovery_result: DiscoveryResult, timeout_sec: int) -> None:
+        """Start asynchronous soundness & quality evaluation in background QThread."""
+        if self._dataset is None:
+            return
+        if self._active_thread is not None and self._active_thread.isRunning():
+            return
+
+        self._apply_state(AppState.RUNNING_EVALUATION)
+
+        self._active_thread = QThread()
+        self._active_worker = EvaluationWorker(
+            self._dataset,
+            discovery_result,
+            soundness_timeout_sec=float(timeout_sec),
+        )
+        self._active_worker.moveToThread(self._active_thread)
+
+        self._active_thread.started.connect(self._active_worker.run)
+        self._active_worker.progress_updated.connect(self._on_worker_progress)
+        self._active_worker.evaluation_succeeded.connect(self._on_evaluation_succeeded)
+        self._active_worker.evaluation_failed.connect(self._on_evaluation_failed)
+
+        self._active_worker.evaluation_succeeded.connect(self._active_thread.quit)
+        self._active_worker.evaluation_failed.connect(self._active_thread.quit)
+        self._active_thread.finished.connect(self._cleanup_active_thread)
+
+        self._active_thread.start()
+
+    def _on_evaluation_succeeded(self, eval_result: ModelEvaluationResult) -> None:
+        """Display Stage 2 soundness and 4 quality metrics."""
+        self.page_discovery.set_evaluation_result(eval_result)
+        self._apply_state(
+            AppState.RESULTS_READY if self._results_cache else AppState.DATASET_READY
+        )
+        self.lbl_status.setText(
+            f"Status: Evaluasi soundness & kualitas model selesai "
+            f"({eval_result.total_eval_time_sec:.2f} dtk)."
+        )
+
+    def _on_evaluation_failed(self, err_code: str, user_msg: str) -> None:
+        """Clear stale evaluation values and show informative error message."""
+        self.page_discovery.set_evaluation_failed(err_code, user_msg)
+        QMessageBox.critical(
+            self,
+            f"Gagal Evaluasi Model ({err_code})",
+            f"Terjadi kesalahan saat mengevaluasi soundness/kualitas model:\n\n{user_msg}",
+        )
+        self._apply_state(
+            AppState.RESULTS_READY if self._results_cache else AppState.DATASET_READY
+        )
+        self.lbl_status.setText(f"Status: Evaluasi model gagal ({err_code}).")
 
     def _handle_drilldown(
         self, case_id: str, exercise_code: str, evidence_indices: Any

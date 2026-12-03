@@ -1,21 +1,20 @@
-# BPIC17 Event Log Analyzer
+# Process Mining Studio (Tahap 1 & Tahap 2 · PM4Py)
 
-Aplikasi desktop analitis dan utilitas CLI (*100% standalone & offline*, biaya operasional Rp 0) berbasis Python, PM4Py, Pandas, dan PySide6 untuk memproses dan mengevaluasi seluruh soal analitik wajib **Bab 11** (*Exercise 11.7 A–E, 11.15, 11.18, 11.22*) pada dataset **BPI Challenge 2017 (BPIC17)**.
+Aplikasi desktop *general-purpose* berbasis Python, **PM4Py**, Pandas, dan PySide6 untuk analitik event log XES, **Process Discovery** (*Alpha Miner* & *Inductive Miner*), visualisasi interaktif **Petri Net**, pemeriksaan **Correctness (Soundness)**, serta evaluasi **4 Dimensi Kualitas Model** (*Fitness, Precision, Generalization, Simplicity*).
 
-Dilengkapi dengan **Case Explorer** untuk audit jejak kasus secara kronologis dengan penyorotan bukti visual (*evidence highlight*), mekanisme **Reset / Re-run All** di memori tanpa pembacaan ulang disk, ekspor CSV atomik, serta **CLI Verification Tool** untuk pencocokan cepat terhadap hasil *Fluxicon Disco*.
+Aplikasi ini melanjutkan dan menggeneralisasi aplikasi **Tahap 1 (BPIC17 Event Log Analyzer)** sehingga seluruh fitur analitik Bab 11 (`11.7 A–E`, `11.15`, `11.18`, `11.22`), **Case Explorer**, dan **Filter Builder (Disco)** tetap berfungsi penuh sekaligus mendukung berkas event log XES umum seperti **Sepsis Cases — Event Log (Exercise 11.10)**.
 
 ---
 
 ## 1. Fitur Utama & Keunggulan
 
-* **Zero Hard-Coding & Reproduktibilitas 100%:** Seluruh angka hasil, durasi rata-rata kasus (*cycle time*), persentase, dan daftar kasus dihitung dinamis dari dataset aktif di memori dengan aturan filter dan denominator eksplisit.
-* **Strict Two-Layer Architecture:**
-  * `core/`: Mesin analitik murni berbasis Python (`pm4py`, `pandas`, `numpy`) tanpa dependensi GUI (`Zero PySide6 imports!`), dapat dijalankan secara *headless* via CLI dan `pytest`.
-  * `ui/`: Lapisan antarmuka desktop PySide6 dengan model tabel tervirtualisasi (`QTableView` + `QAbstractTableModel`) yang lancar merender $>30.000$ baris pada $\sim 60\text{ FPS}$ tanpa membekukan UI.
-* **Non-Blocking UI & Concurrency Guard:** Seluruh proses parsing XES berat dan komputasi analitik dijalankan di latar belakang via `QThread` dengan *single active worker mutex*, laporan progres bertahap, dan penanganan penutupan jendela aplikasi yang anggun.
-* **Audit Bukti 1-Klik (*1-Click Evidence Drill-Down*):** Klik ganda pada baris kasus di halaman analitik langsung membuka kasus tersebut di **Case Explorer**, menyorot baris *event* bukti audit dengan latar kuning lembut (`#FEF08A`) dan badge `[EVIDENCE]`, serta melakukan *auto-scroll* ke bukti pertama.
-* **Single-Parse In-Memory & Reset Cepat:** File `.xes` / `.xes.gz` hanya dibaca satu kali saat impor. Aksi **Reset / Re-run All** menghitung ulang seluruh soal langsung dari RAM tanpa menyentuh disk.
-* **Ekspor CSV Atomik & Privasi Data:** Penulisan CSV ringkasan (`summary_results.csv`) dan daftar kasus (`cases_<exercise_code>.csv`) dilakukan secara atomik melalui file sementara (`.tmp` $\rightarrow$ `os.replace`), dengan encoding UTF-8 with BOM (`utf-8-sig`) dan pembersihan path lokal komputer pengguna (*privacy sanitization*).
+* **General-Purpose XES Support (F08):** Mendukung berkas `.xes` maupun `.xes.gz` umum (seperti *BPIC17* dan *Sepsis Cases*) dengan tampilan ringkasan log, jumlah aktivitas unik, pemetaan atribut kunci (`case:concept:name`, `concept:name`, `time:timestamp`), atribut terdeteksi, serta peringatan kompatibilitas.
+* **Process Discovery Terintegrasi (F09):** Menjalankan **Alpha Miner (Default)** dan **Inductive Miner (Baseline `noise_threshold = 0.0`)** melalui PM4Py dari GUI pada event log dan urutan event yang identik, lengkap dengan pencatatan versi PM4Py, parameter, scope kasus/event, dan waktu discovery murni.
+* **Visualisasi Petri Net Interaktif (F10):** Menampilkan place, transition (termasuk *silent transition* $\tau$), arc, dan *initial/final marking* dengan kontrol **Zoom In/Out, Fit, Reset 100%, Pan**, serta ekspor atomik **PNG** dan **SVG** (menggunakan PM4Py + Graphviz `dot`, dilengkapi *Built-in SVG Fallback* bila `dot` belum terpasang).
+* **Correctness · Soundness (F11):** Memanggil `pm4py.check_soundness(net, im, fm)`, mengekstrak pasangan tuple `(bool, diagnostics)` secara akurat menjadi status `Sound`, `Not Sound`, atau `N/A`, serta melindungi GUI dengan *timeout guard* subprocess.
+* **4 Dimensi Kualitas Model (F12):** Menghitung **Fitness** (`fitness_token_based_replay` $\rightarrow$ `log_fitness`), **Precision** (`precision_token_based_replay`), **Generalization** (`generalization_tbr`), dan **Simplicity** (`simplicity_petri_net`) dengan parameter default PM4Py. Kegagalan per metrik diisolasi sebagai `N/A` beserta penyebabnya—tidak pernah diganti nilai `0` dan hasil model sebelumnya selalu dibersihkan.
+* **Fitur Tahap 1 Terjaga:** *Exercise 11.7 A–E, 11.15, 11.18, 11.22*, *Case Explorer* dengan sorotan `[EVIDENCE]`, *Filter Builder ala Disco* (dinamis untuk semua atribut log), *Reset / Re-run All*, ekspor CSV atomik, dan CLI verification.
+* **Zero Hard-Coding & Strict Two-Layer Architecture:** `core/` murni Python (nol import `PySide6`); `ui/` menggunakan PySide6 dengan `QThread` background workers agar antarmuka tetap responsif.
 
 ---
 
@@ -23,8 +22,9 @@ Dilengkapi dengan **Case Explorer** untuk audit jejak kasus secara kronologis de
 
 ### Persyaratan
 * Python 3.10, 3.11, atau 3.12 (64-bit)
-* RAM minimum: 4 GB (disarankan 8 GB untuk memuat dataset BPIC17 $\sim 1{,}2$ juta *event*)
+* RAM minimum: 4 GB (disarankan 8 GB untuk memuat dataset besar seperti BPIC17)
 * Sistem Operasi: macOS, Linux, atau Windows
+* *(Disarankan)* Binary sistem **Graphviz** (`dot`) agar PM4Py merender diagram Petri net secara penuh (tersedia fallback SVG bawaan jika `dot` tidak terpasang)
 
 ### Langkah Instalasi
 
@@ -61,19 +61,15 @@ Jalankan perintah berikut dari terminal:
 python main.py
 ```
 
-### Panduan Alur Kerja GUI:
-1. **Import XES:** Klik tombol biru **Import XES** di header atas dan pilih file log (misalnya `BPI_Challenge_2017.xes.gz` atau `BPI_Challenge_2017.xes`).
-2. **Tab Overview:** Tinjau statistika dasar log (Total Cases, Total Events, Rentang Waktu UTC, Mean Cycle Time, Atribut Terdeteksi), distribusi frekuensi aktivitas, dan tabel seluruh kasus lengkap dengan pencarian real-time `case_id`.
-3. **Run Analysis:** Klik tombol hijau **Run Analysis** di header atas untuk menghitung seluruh soal Bab 11.
-4. **Tinjau Halaman Analisis:**
-   * **Exercise 11.7 (A–E):** Klik kartu C, D, atau E untuk mengganti daftar kasus yang ditampilkan di tabel bawah.
-   * **Exercise 11.15 & 11.18:** Tinjau panel pengulangan fraud assessment dan pengulangan oleh resource yang sama.
-   * **Exercise 11.22:** Tinjau proporsi kasus dengan pola *Eventually Follows* (`O_Cancelled` $\rightarrow$ `O_Accepted`).
-5. **Drill-down ke Case Explorer:** Klik ganda baris mana saja pada tabel kasus (atau tekan **Lihat Rincian Case**) untuk menelusuri seluruh *event* kronologis kasus tersebut beserta sorotan baris buktinya.
-6. **Ekspor CSV:**
-   * Klik **Export Summary CSV** di header atas untuk mengekspor 8 baris jawaban kanonik ke `summary_results.csv`.
-   * Klik tombol **Export CSV** di masing-masing halaman soal untuk mengekspor daftar kasus beserta kolom `evidence_orig_indices`.
-7. **Reset / Re-run All:** Tekan tombol **Reset / Re-run All** kapan saja untuk menghitung ulang seluruh soal di RAM tanpa membaca ulang file dari disk.
+### Panduan Alur Kerja GUI (Tahap 1 & Tahap 2):
+1. **Import XES (F08):** Klik **Import XES** dan pilih berkas `.xes` / `.xes.gz` (misalnya `Sepsis Cases - Event Log.xes.gz` atau `BPI Challenge 2017.xes.gz`).
+2. **Overview & Status Log:** Tinjau jumlah case, event, aktivitas unik, rentang waktu UTC, pemetaan atribut kunci (`case:concept:name`, `concept:name`, `time:timestamp`), atribut terdeteksi, serta distribusi aktivitas dan tabel kasus.
+3. **Process Discovery & Quality (F09–F12):** Buka tab **(2) Discovery & Quality**:
+   * Pilih **Alpha Miner (Default)** atau **Inductive Miner (`noise_threshold = 0.00`)**.
+   * Klik **Run Discovery** untuk menghasilkan Petri net dan menampilkannya dengan kontrol Zoom/Fit serta **Export PNG / SVG**.
+   * Klik **Evaluate Soundness & Quality** untuk menjalankan `pm4py.check_soundness` dan keempat metrik kualitas PM4Py (Fitness, Precision, Generalization, Simplicity).
+   * Gunakan **Export Report JSON** bila perlu menyimpan konfigurasi eksperimen dan hasil metrik.
+4. **Fitur Tahap 1 (BPIC17 & Eksplorasi Umum):** Gunakan **(3) Case Explorer**, **(4) Filter Builder (Disco)**, atau tombol **Run Analysis** untuk meninjau Exercise `11.7 A–E`, `11.15`, `11.18`, `11.22`, dan **Export Summary CSV**.
 
 ---
 
@@ -122,48 +118,55 @@ python -m ruff check core ui tests
 ## 6. Struktur Direktori Proyek
 
 ```text
-bpic17-analyzer/
-├── AGENTS.md                        # Konstitusi proyek & hukum invarian sistem
-├── BACKLOG.md                       # Pelacak milestone dan tahapan pengerjaan
-├── README.md                        # Dokumentasi teknis & panduan penggunaan
-├── requirements.txt                 # Daftar dependensi Python
-├── pyproject.toml                   # Konfigurasi pytest, ruff, dan mypy
-├── main.py                          # Entry point aplikasi GUI desktop (PySide6)
-├── main_cli.py                      # Utilitas CLI headless untuk verifikasi Disco
-├── core/                            # Pure Domain Engine (Zero PySide6 imports!)
+Datmin/
+├── README.md                           # Dokumentasi teknis & panduan penggunaan
+├── requirements.txt                    # Daftar dependensi Python (pm4py, PySide6, graphviz, dll.)
+├── pyproject.toml                      # Konfigurasi pytest, ruff, dan mypy
+├── main.py                             # Entry point aplikasi GUI desktop (PySide6)
+├── main_cli.py                         # Utilitas CLI headless untuk verifikasi Tahap 1
+├── core/                               # Pure Domain Engine (Zero PySide6 imports!)
 │   ├── __init__.py
-│   ├── models.py                    # Kontrak data (LoadedDataset, AnalysisResult, error codes)
-│   ├── loader.py                    # F01: Pembacaan XES/XES.GZ via PM4Py, normalisasi UTC & _orig_idx
-│   ├── metrics.py                   # F02: Pre-komputasi CaseSummaryTable & frekuensi aktivitas
-│   ├── analyzers.py                 # F03–F06: Mesin kalkulasi soal 11.7, 11.15, 11.18, 11.22 & trace
-│   └── exporter.py                  # F07: Ekspor CSV atomik (.tmp -> os.replace) & sanitasi path
-├── ui/                              # Lapisan Antarmuka & Konkurensi PySide6
+│   ├── models.py                       # Kontrak data Tahap 1 & Tahap 2 + taksonomi error
+│   ├── loader.py                       # F01: Pembacaan XES/XES.GZ via PM4Py & _orig_idx
+│   ├── metrics.py                      # F02/F08: CaseSummary, ActivityFreq, LogOverview
+│   ├── analyzers.py                    # F03–F06: Kalkulasi Bab 11 (11.7, 11.15, 11.18, 11.22)
+│   ├── filters.py                      # Mesin filter bertumpuk ala Fluxicon Disco
+│   ├── discovery.py                    # F09: Process Discovery (Alpha & Inductive Miner)
+│   ├── petri_net_renderer.py           # F10: Renderer SVG/PNG (PM4Py Graphviz + Fallback)
+│   ├── evaluator.py                    # F11–F12: Soundness & 4 Dimensi Kualitas PM4Py
+│   ├── _soundness_subprocess.py        # Subprocess isolasi untuk timeout check_soundness
+│   └── exporter.py                     # Ekspor atomik CSV & Discovery JSON Report
+├── ui/                                 # Lapisan Antarmuka & Konkurensi PySide6
 │   ├── __init__.py
-│   ├── main_window.py               # MainWindow, Header, Sidebar, Status Bar, State Machine, About
-│   ├── workers.py                   # ImportWorker & AnalysisWorker berbasis QThread
-│   ├── table_models.py              # PandasTableModel (QAbstractTableModel virtualized)
+│   ├── main_window.py                  # MainWindow, Sidebar, State Machine, About
+│   ├── workers.py                      # QThread workers (Import, Analysis, Discovery, Eval)
+│   ├── table_models.py                 # PandasTableModel virtualized
+│   ├── theme.py                        # High-contrast light theme
+│   ├── dialogs/
+│   │   └── filter_dialog.py            # Dialog konfigurasi 5 jenis filter Disco
+│   ├── widgets/
+│   │   └── petri_net_viewer.py         # F10: Canvas zoom/pan/fit & export PNG/SVG
 │   └── pages/
-│       ├── __init__.py
-│       ├── overview_page.py         # Halaman 1: Ringkasan log, kartu KPI & tabel eksplorasi
-│       ├── ex11_7_page.py           # Halaman 2: Exercise 11.7 (A–E) & seleksi kartu C/D/E
-│       ├── ex11_15_18_page.py       # Halaman 3: Exercise 11.15 & 11.18 (Panel ganda)
-│       ├── ex11_22_page.py          # Halaman 4: Exercise 11.22 (Eventually Follows)
-│       └── case_explorer_page.py    # Halaman 5: Case Explorer & bukti jejak [EVIDENCE]
-├── docs/                            # Dokumentasi Arsitektur & Spesifikasi Detail
-│   ├── ARCHITECTURE.md              # Topologi sistem, state machine, konkurensi QThread
-│   ├── DESIGN_SYSTEM.md             # Ergonomi UI, wireframe, palet warna, component states
-│   └── specs/
-│       ├── 01-data-schema-and-loader.md
-│       ├── 02-core-analytics-engine.md
-│       ├── 03-case-explorer-and-csv-export.md
-│       └── 04-contracts-models-and-errors.md
-└── tests/                           # Suite Pengujian Otomatis (58 Tests)
-    ├── conftest.py                  # Generator log sintetis & fixture canonical scenarios T-01..T-10
-    ├── test_stage1_loader_metrics.py# Pengujian loader XES, normalisasi waktu, dan metrics
-    ├── test_analyzers.py            # Pengujian aturan bisnis 11.7, 11.15, 11.18, 11.22
-    ├── test_stage3_ui.py            # Pengujian model tabel, worker thread, UI pages, dan main window
-    ├── test_stage4_exporter.py      # Pengujian ekspor CSV atomik, penanganan error, tombol GUI
-    └── test_stage5_cli.py           # Pengujian utilitas CLI, format tabel, argumen, dan exit code
+│       ├── overview_page.py            # F08: Status log, atribut kunci & tabel eksplorasi
+│       ├── discovery_page.py           # F09–F12: Panel discovery, Petri net & evaluasi
+│       ├── case_explorer_page.py       # Audit kronologis kasus & sorotan [EVIDENCE]
+│       ├── filter_page.py              # Filter Builder interaktif
+│       ├── ex11_7_page.py              # Tahap 1: Exercise 11.7 (A–E)
+│       ├── ex11_15_18_page.py          # Tahap 1: Exercise 11.15 & 11.18
+│       └── ex11_22_page.py             # Tahap 1: Exercise 11.22
+├── docs/
+│   └── REVISI_TAHAP_1.md               # Catatan revisi Tahap 1 & generalisasi
+└── tests/                              # Suite Pengujian Otomatis
+    ├── conftest.py
+    ├── test_stage1_loader_metrics.py
+    ├── test_analyzers.py
+    ├── test_filters.py
+    ├── test_stage3_ui.py
+    ├── test_stage4_exporter.py
+    ├── test_stage5_cli.py
+    ├── test_theme.py
+    ├── test_discovery_and_eval.py      # Uji F09–F12 domain logic & soundness
+    └── test_discovery_ui.py            # Uji F08–F12 GUI, zoom/export & anti-stale state
 ```
 
 ---

@@ -43,8 +43,9 @@ class CaseExplorerPage(QWidget):
         layout.addWidget(title_label)
 
         desc_label = QLabel(
-            "Periksa jejak kronologis lengkap dari suatu kasus. Baris bukti audit "
-            "dari soal Bab 11 ditandai dengan latar belakang kuning dan badge [EVIDENCE]."
+            "Periksa jejak kronologis lengkap dari suatu kasus pada event log aktif. "
+            "Baris bukti audit dari soal analitik ditandai dengan latar belakang kuning "
+            "dan badge [EVIDENCE]."
         )
         desc_label.setStyleSheet("color: #475569; font-size: 13px;")
         desc_label.setWordWrap(True)
@@ -59,7 +60,7 @@ class CaseExplorerPage(QWidget):
         toolbar_layout.addWidget(lbl_search)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Masukkan Case ID (mis. Application_1699990001)...")
+        self.search_input.setPlaceholderText("Masukkan Case ID dari dataset aktif...")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setStyleSheet(
             "background-color: #FFFFFF; color: #0F172A; padding: 6px 12px; "
