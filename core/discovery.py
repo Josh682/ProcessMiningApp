@@ -73,7 +73,9 @@ def prepare_pm4py_event_dataframe(
             kind="mergesort",
         )
 
-    eval_df = working_df.drop(columns=["_orig_idx"], errors="ignore").reset_index(drop=True)
+    eval_df = working_df.drop(
+        columns=["_orig_idx", "_orig_tz_offset_min"], errors="ignore"
+    ).reset_index(drop=True)
     eval_df["case:concept:name"] = eval_df["case:concept:name"].astype(str)
     eval_df["concept:name"] = eval_df["concept:name"].astype(str)
     eval_df["time:timestamp"] = pd.to_datetime(eval_df["time:timestamp"], utc=True)
@@ -125,7 +127,7 @@ def run_process_discovery(
     config: DiscoveryConfig,
     render: bool = True,
 ) -> DiscoveryResult:
-    """Run Alpha Miner or Inductive Miner via PM4Py and optionally render SVG/PNG.
+    """Run Alpha, Heuristics, or Inductive Miner via PM4Py and optionally render SVG/PNG.
 
     `discovery_time_sec` strictly measures only the PM4Py discovery invocation
     (excluding XES import and visual rendering).
@@ -141,10 +143,31 @@ def run_process_discovery(
             t0 = time.perf_counter()
             net, im, fm = pm4py.discover_petri_net_alpha(eval_df)
             discovery_time_sec = time.perf_counter() - t0
+        elif config.algorithm == DiscoveryAlgorithm.HEURISTICS_MINER:
+            dep = float(config.dependency_threshold)
+            and_t = float(config.and_threshold)
+            l2 = float(config.loop_two_threshold)
+            algorithm_label = "Heuristics Miner"
+            is_default_heu = (
+                abs(dep - 0.5) < 1e-9 and abs(and_t - 0.65) < 1e-9 and abs(l2 - 0.5) < 1e-9
+            )
+            prefix = "Default PM4Py" if is_default_heu else "Custom (non-default)"
+            parameters_label = (
+                f"{prefix}: dep={dep:.2f}, and={and_t:.2f}, loop_two={l2:.2f}"
+            )
+            t0 = time.perf_counter()
+            net, im, fm = pm4py.discover_petri_net_heuristics(
+                eval_df,
+                dependency_threshold=dep,
+                and_threshold=and_t,
+                loop_two_threshold=l2,
+            )
+            discovery_time_sec = time.perf_counter() - t0
         elif config.algorithm == DiscoveryAlgorithm.INDUCTIVE_MINER:
             noise = float(config.noise_threshold)
             algorithm_label = "Inductive Miner"
-            parameters_label = f"noise_threshold={noise:.2f}"
+            prefix = "Default PM4Py" if abs(noise - 0.0) < 1e-9 else "Custom (non-default)"
+            parameters_label = f"{prefix}: noise_threshold={noise:.2f}"
             t0 = time.perf_counter()
             net, im, fm = pm4py.discover_petri_net_inductive(
                 eval_df,

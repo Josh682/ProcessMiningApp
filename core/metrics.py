@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from core.loader import load_xes_raw
+from core.loader import format_tz_offset_summary, load_xes_raw
 from core.models import LoadedDataset, LogOverview
 
 
@@ -109,16 +110,11 @@ def build_loaded_dataset(file_path: str | Path) -> LoadedDataset:
     total_events = int(len(raw_df))
     activity_freq_df = compute_activity_frequency(raw_df, total_cases=total_cases)
 
-    warnings_list: list[str] = []
-    if not has_lifecycle:
-        warnings_list.append(
-            "Kolom 'lifecycle:transition' tidak ditemukan; "
-            "Exercise 11.15 dan 11.18 tidak dapat dijalankan."
-        )
-    if not has_resource:
-        warnings_list.append(
-            "Kolom 'org:resource' tidak ditemukan; Exercise 11.18 tidak dapat dijalankan."
-        )
+    tz_label = (
+        format_tz_offset_summary(raw_df["_orig_tz_offset_min"])
+        if "_orig_tz_offset_min" in raw_df.columns
+        else "UTC"
+    )
 
     overview = LogOverview(
         dataset_filename=path.name,
@@ -131,8 +127,9 @@ def build_loaded_dataset(file_path: str | Path) -> LoadedDataset:
         detected_attributes=detected_cols,
         has_lifecycle=has_lifecycle,
         has_resource=has_resource,
-        warnings=tuple(warnings_list),
+        warnings=(),
         unique_activities=int(len(activity_freq_df)),
+        original_tz_label=tz_label,
     )
 
     return LoadedDataset(
@@ -141,4 +138,65 @@ def build_loaded_dataset(file_path: str | Path) -> LoadedDataset:
         raw_df=raw_df,
         case_summary_df=case_summary_df,
         activity_freq_df=activity_freq_df,
+    )
+
+
+def extract_case_trace(
+    dataset: LoadedDataset,
+    case_id: str,
+    highlight_indices: set[int] | None = None,
+) -> pd.DataFrame:
+    """Extract complete chronological trace for a case with optional highlight badges."""
+    cid_clean = str(case_id).strip()
+    raw_df = dataset.raw_df
+
+    trace = raw_df[raw_df["case:concept:name"] == cid_clean]
+    if trace.empty:
+        empty_df = pd.DataFrame(
+            columns=[
+                "step_no",
+                "_orig_idx",
+                "time:timestamp",
+                "concept:name",
+                "lifecycle:transition",
+                "org:resource",
+                "is_evidence",
+                "evidence_badge",
+            ]
+        )
+        empty_df["step_no"] = empty_df["step_no"].astype("int32")
+        empty_df["_orig_idx"] = empty_df["_orig_idx"].astype("int64")
+        empty_df["is_evidence"] = empty_df["is_evidence"].astype("bool")
+        return empty_df
+
+    sorted_trace = trace.sort_values(
+        by=["time:timestamp", "_orig_idx"],
+        ascending=[True, True],
+        kind="mergesort",
+    ).reset_index(drop=True)
+
+    k = len(sorted_trace)
+    step_nos = np.arange(1, k + 1, dtype=np.int32)
+    time_strs = (
+        sorted_trace["time:timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S.%f").str[:-3] + " UTC"
+    )
+
+    life_strs = sorted_trace["lifecycle:transition"].fillna("-").astype(str)
+    res_strs = sorted_trace["org:resource"].fillna("-").astype(str)
+
+    hl = highlight_indices or set()
+    is_ev = sorted_trace["_orig_idx"].isin(hl)
+    badges = np.where(is_ev, "[EVIDENCE]", "")
+
+    return pd.DataFrame(
+        {
+            "step_no": step_nos,
+            "_orig_idx": sorted_trace["_orig_idx"].astype("int64"),
+            "time:timestamp": time_strs.astype("string"),
+            "concept:name": sorted_trace["concept:name"].astype("string"),
+            "lifecycle:transition": life_strs.astype("string"),
+            "org:resource": res_strs.astype("string"),
+            "is_evidence": is_ev.astype("bool"),
+            "evidence_badge": pd.Series(badges, dtype="string"),
+        }
     )

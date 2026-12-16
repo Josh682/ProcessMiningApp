@@ -1,4 +1,4 @@
-"""PySide6 presentation layer for BPIC17 Event Log Analyzer."""
+"""PySide6 presentation layer for Process Mining Studio."""
 
 from ui.main_window import MainWindow
 from ui.theme import apply_light_theme

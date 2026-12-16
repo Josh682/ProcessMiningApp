@@ -1,4 +1,4 @@
-"""Pytest fixtures and synthetic log generators for BPIC17 Analyzer tests."""
+"""Pytest fixtures and synthetic log generators for Process Mining Studio tests."""
 
 from __future__ import annotations
 

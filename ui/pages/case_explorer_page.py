@@ -1,4 +1,4 @@
-"""Case Explorer page (F07) for detailed trace inspection and evidence audit."""
+"""Case Explorer page for detailed trace inspection and highlighted event audit."""
 
 from __future__ import annotations
 
@@ -15,19 +15,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.analyzers import extract_case_trace
+from core.metrics import extract_case_trace
 from core.models import LoadedDataset
 from ui.table_models import PandasTableModel
 
 
 class CaseExplorerPage(QWidget):
-    """Case Explorer page allowing trace inspection and evidence highlighting."""
+    """Case Explorer page allowing trace inspection and optional event highlighting."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._dataset: LoadedDataset | None = None
         self._current_case_id: str = ""
-        self._current_exercise_code: str = ""
+        self._current_context_label: str = ""
         self._current_highlight_indices: set[int] = set()
 
         self._init_ui()
@@ -38,13 +38,13 @@ class CaseExplorerPage(QWidget):
         layout.setSpacing(14)
 
         # Header Title
-        title_label = QLabel("Case Explorer (F07) — Audit Bukti Jejak Kasus")
+        title_label = QLabel("Case Explorer — Inspeksi Jejak Kasus")
         title_label.setStyleSheet("font-size: 18px; font-weight: bold; color: #0F172A;")
         layout.addWidget(title_label)
 
         desc_label = QLabel(
             "Periksa jejak kronologis lengkap dari suatu kasus pada event log aktif. "
-            "Baris bukti audit dari soal analitik ditandai dengan latar belakang kuning "
+            "Event yang ditandai dari penelusuran ditampilkan dengan latar belakang kuning "
             "dan badge [EVIDENCE]."
         )
         desc_label.setStyleSheet("color: #475569; font-size: 13px;")
@@ -141,10 +141,10 @@ class CaseExplorerPage(QWidget):
     def load_case_with_evidence(
         self,
         case_id: str,
-        exercise_code: str = "",
+        context_label: str = "",
         highlight_indices: set[int] | None = None,
     ) -> None:
-        """Load and display the chronological trace of a case with optional evidence highlight."""
+        """Load and display the chronological trace of a case with optional event highlight."""
         if self._dataset is None:
             QMessageBox.warning(
                 self,
@@ -158,7 +158,7 @@ class CaseExplorerPage(QWidget):
             return
 
         self._current_case_id = cid
-        self._current_exercise_code = exercise_code
+        self._current_context_label = context_label
         self._current_highlight_indices = set(highlight_indices) if highlight_indices else set()
 
         self.search_input.setText(cid)
@@ -181,10 +181,10 @@ class CaseExplorerPage(QWidget):
         self.trace_model.set_dataframe(trace_df)
 
         # Update Evidence Badge
-        if self._current_exercise_code and self._current_highlight_indices:
+        if self._current_context_label and self._current_highlight_indices:
             count_ev = len(self._current_highlight_indices)
             self.evidence_badge.setText(
-                f"Bukti {self._current_exercise_code}: {count_ev} event ditandai [EVIDENCE]"
+                f"{self._current_context_label}: {count_ev} event ditandai [EVIDENCE]"
             )
             self.evidence_badge.setVisible(True)
             self.btn_clear_highlight.setVisible(True)
@@ -236,20 +236,20 @@ class CaseExplorerPage(QWidget):
         cid = self.search_input.text().strip()
         if not cid:
             return
-        # If searching manually, clear prior exercise highlight context
-        self.load_case_with_evidence(cid, exercise_code="", highlight_indices=None)
+        # If searching manually, clear prior highlight context
+        self.load_case_with_evidence(cid, context_label="", highlight_indices=None)
 
     def _on_clear_highlight(self) -> None:
         """Remove evidence highlight but keep current case loaded."""
         if self._current_case_id:
             self.load_case_with_evidence(
-                self._current_case_id, exercise_code="", highlight_indices=None
+                self._current_case_id, context_label="", highlight_indices=None
             )
 
     def clear(self) -> None:
         """Reset page to empty state."""
         self._current_case_id = ""
-        self._current_exercise_code = ""
+        self._current_context_label = ""
         self._current_highlight_indices = set()
         self.search_input.clear()
         self.evidence_badge.setVisible(False)

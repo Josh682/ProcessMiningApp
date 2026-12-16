@@ -1,4 +1,4 @@
-"""FilterBuilderPage for interactive Disco-style stacked filtering."""
+"""FilterBuilderPage for interactive Disco-style stacked filtering & sublog export."""
 
 from __future__ import annotations
 
@@ -19,12 +19,19 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from core.exporter import export_filtered_cases_csv
-from core.filters import BaseFilterRule, FilterStepSummary, apply_filter_stack
+from core.exporter import export_filtered_cases_csv, export_filtered_xes
+from core.filters import (
+    BaseFilterRule,
+    FilterStepSummary,
+    apply_filter_stack,
+    compute_dropped_activities,
+    compute_variant_summary,
+)
 from core.models import LoadedDataset
 from ui.dialogs.filter_dialog import AddFilterDialog
 from ui.table_models import PandasTableModel
@@ -57,7 +64,6 @@ class FilterCard(QFrame):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
 
-        # Top row: Checkbox, Type Badge, Delete Button
         top_row = QHBoxLayout()
 
         self.chk_enabled = QCheckBox()
@@ -85,7 +91,6 @@ class FilterCard(QFrame):
         top_row.addWidget(btn_delete)
         layout.addLayout(top_row)
 
-        # Rule Description
         desc_lbl = QLabel(rule.describe())
         desc_lbl.setWordWrap(True)
         desc_lbl.setStyleSheet(
@@ -95,11 +100,11 @@ class FilterCard(QFrame):
         )
         layout.addWidget(desc_lbl)
 
-        # Impact / Step Summary
         if summary is not None:
             pct_str = f"{summary.case_retention_pct:.2f}%"
             stat_lbl = QLabel(
-                f"Lolos: {summary.cases_after:,} kasus ({pct_str})"
+                f"Lolos: {summary.cases_after:,} cases · "
+                f"{summary.events_after:,} events ({pct_str})"
                 if rule.is_enabled
                 else "Filter nonaktif (dilewati)"
             )
@@ -112,7 +117,7 @@ class FilterCard(QFrame):
 
 
 class FilterBuilderPage(QWidget):
-    """Full-featured interactive Disco-style filter builder page."""
+    """Interactive Disco-style filter builder page with case, event, activity, and variant views."""
 
     request_case_drilldown = Signal(str, str, object)
 
@@ -137,20 +142,19 @@ class FilterBuilderPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        # Header Title
         title_lbl = QLabel("Filter Builder ala Fluxicon Disco")
         title_lbl.setStyleSheet("font-size: 18px; font-weight: bold; color: #0F172A;")
         layout.addWidget(title_lbl)
 
         desc_lbl = QLabel(
-            "Susun rantai tumpukan filter (Filter Stack) secara berjenjang untuk mengeksplorasi\n"
-            "dan menyaring kasus berdasarkan atribut, aktivitas awal/akhir, durasi, "
-            "urutan, atau waktu."
+            "Susun filter berbasis kasus atau event (Attribute, Prefix, Rentang Angka, "
+            "Endpoints, Performance, Follower, Timeframe, Variant), lalu tinjau sublog & ekspor "
+            "XES."
         )
+        desc_lbl.setWordWrap(True)
         desc_lbl.setStyleSheet("font-size: 12.5px; color: #475569;")
         layout.addWidget(desc_lbl)
 
-        # Main Splitter: Left Stack (380px) vs Right Table & KPIs
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setStyleSheet("QSplitter::handle { background-color: #CBD5E1; width: 2px; }")
 
@@ -185,7 +189,6 @@ class FilterBuilderPage(QWidget):
         self.btn_add_filter.clicked.connect(self._on_add_filter_clicked)
         left_layout.addWidget(self.btn_add_filter)
 
-        # Waterfall Summary Card
         self.waterfall_card = QFrame()
         self.waterfall_card.setStyleSheet(
             "background-color: #F8FAFC; border: 1px solid #E2E8F0; "
@@ -202,13 +205,13 @@ class FilterBuilderPage(QWidget):
         wf_layout.addWidget(self.lbl_waterfall_title)
 
         self.lbl_waterfall_metric = QLabel("Belum ada filter diterapkan.")
+        self.lbl_waterfall_metric.setWordWrap(True)
         self.lbl_waterfall_metric.setStyleSheet(
             "font-size: 12px; font-weight: bold; color: #0F172A;"
         )
         wf_layout.addWidget(self.lbl_waterfall_metric)
         left_layout.addWidget(self.waterfall_card)
 
-        # Scroll area for filter cards
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setStyleSheet("background: transparent; border: none;")
@@ -225,27 +228,34 @@ class FilterBuilderPage(QWidget):
         splitter.addWidget(left_widget)
 
         # ----------------------------------------------------------------------
-        # Right Panel: Results, KPIs & Table
+        # Right Panel: 6 KPIs, Toolbar, & Tabbed Results
         # ----------------------------------------------------------------------
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
         right_layout.setContentsMargins(10, 0, 0, 0)
         right_layout.setSpacing(10)
 
-        # KPI Cards Row
         kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(10)
+        kpi_row.setSpacing(8)
 
-        self.card_total = self._make_kpi_card("TOTAL KASUS LOLOS", "0 cases", "#2563EB")
+        self.card_total = self._make_kpi_card("CASES LOLOS", "0 cases", "#2563EB")
+        self.card_events = self._make_kpi_card("EVENTS", "0 events", "#0F172A")
+        self.card_activities = self._make_kpi_card("AKTIVITAS UNIK", "0 aktivitas", "#0F172A")
+        self.card_variants = self._make_kpi_card("PROCESS VARIANTS", "0 variants", "#7C3AED")
         self.card_retention = self._make_kpi_card("RETENSI DATA", "100.00%", "#16A34A")
         self.card_duration = self._make_kpi_card("RATA-RATA DURASI", "0.00 hari", "#D97706")
 
-        kpi_row.addWidget(self.card_total)
-        kpi_row.addWidget(self.card_retention)
-        kpi_row.addWidget(self.card_duration)
+        for card in (
+            self.card_total,
+            self.card_events,
+            self.card_activities,
+            self.card_variants,
+            self.card_retention,
+            self.card_duration,
+        ):
+            kpi_row.addWidget(card)
         right_layout.addLayout(kpi_row)
 
-        # Table Toolbar: Search + Drilldown + Export CSV
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
 
@@ -278,9 +288,20 @@ class FilterBuilderPage(QWidget):
         self.btn_export.clicked.connect(self._on_export_clicked)
         toolbar.addWidget(self.btn_export)
 
+        self.btn_export_xes = QPushButton("Export Sublog XES")
+        self.btn_export_xes.setToolTip("Simpan event log hasil filter sebagai file .xes / .xes.gz")
+        self.btn_export_xes.setStyleSheet(
+            "background-color: #EFF6FF; color: #1D4ED8; border: 1px solid #93C5FD; "
+            "padding: 6px 12px; border-radius: 4px; font-size: 12px; font-weight: 600;"
+        )
+        self.btn_export_xes.clicked.connect(self._on_export_xes_clicked)
+        toolbar.addWidget(self.btn_export_xes)
+
         right_layout.addLayout(toolbar)
 
-        # Virtualized Table View
+        self.result_tabs = QTabWidget()
+
+        # Tab 0: Case Summary (preserves self.table_model / self.table_view / self.proxy_model)
         self.table_model = PandasTableModel()
         self.proxy_model = QSortFilterProxyModel(self)
         self.proxy_model.setSourceModel(self.table_model)
@@ -291,33 +312,79 @@ class FilterBuilderPage(QWidget):
         self.table_view.setModel(self.proxy_model)
         self.table_view.setAlternatingRowColors(True)
         self.table_view.horizontalHeader().setStretchLastSection(True)
+        self.table_view.horizontalHeader().setResizeContentsPrecision(50)
         self.table_view.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
         self.table_view.doubleClicked.connect(self._on_table_double_clicked)
-        right_layout.addWidget(self.table_view, stretch=1)
+        self.result_tabs.addTab(self.table_view, "Data Kasus (Summary)")
+
+        # Tab 1: Filtered Event Log Rows
+        self.events_table_model = PandasTableModel()
+        self.events_table_view = QTableView()
+        self.events_table_view.setModel(self.events_table_model)
+        self.events_table_view.setAlternatingRowColors(True)
+        self.events_table_view.horizontalHeader().setStretchLastSection(True)
+        self.events_table_view.horizontalHeader().setResizeContentsPrecision(50)
+        self.result_tabs.addTab(self.events_table_view, "Data Event Log")
+
+        # Tab 2: Activity Frequency & Dropped Activities
+        act_tab = QWidget()
+        act_layout = QVBoxLayout(act_tab)
+        act_layout.setContentsMargins(6, 6, 6, 6)
+        act_layout.setSpacing(8)
+
+        self.lbl_dropped_activities = QLabel("Belum ada dataset.")
+        self.lbl_dropped_activities.setWordWrap(True)
+        self.lbl_dropped_activities.setStyleSheet(
+            "background-color: #F8FAFC; color: #334155; font-size: 12px; "
+            "padding: 6px 10px; border-radius: 4px; border: 1px solid #E2E8F0;"
+        )
+        act_layout.addWidget(self.lbl_dropped_activities)
+
+        self.activity_table_model = PandasTableModel()
+        self.activity_table_view = QTableView()
+        self.activity_table_view.setModel(self.activity_table_model)
+        self.activity_table_view.setAlternatingRowColors(True)
+        self.activity_table_view.horizontalHeader().setStretchLastSection(True)
+        self.activity_table_view.horizontalHeader().setResizeContentsPrecision(50)
+        act_layout.addWidget(self.activity_table_view, stretch=1)
+        self.result_tabs.addTab(act_tab, "Aktivitas & Perubahan")
+
+        # Tab 3: Process Variants
+        self.variant_table_model = PandasTableModel()
+        self.variant_table_view = QTableView()
+        self.variant_table_view.setModel(self.variant_table_model)
+        self.variant_table_view.setAlternatingRowColors(True)
+        self.variant_table_view.horizontalHeader().setStretchLastSection(True)
+        self.variant_table_view.horizontalHeader().setResizeContentsPrecision(50)
+        self.result_tabs.addTab(self.variant_table_view, "Process Variants")
+
+        right_layout.addWidget(self.result_tabs, stretch=1)
 
         splitter.addWidget(right_widget)
-        splitter.setSizes([380, 800])
+        splitter.setSizes([350, 830])
         layout.addWidget(splitter, stretch=1)
 
     def _make_kpi_card(self, title: str, init_val: str, val_color: str) -> QFrame:
         card = QFrame()
         card.setStyleSheet(
             "background-color: #FFFFFF; border: 1px solid #E2E8F0; "
-            "border-radius: 6px; padding: 10px;"
+            "border-radius: 6px; padding: 6px;"
         )
         c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(12, 10, 12, 10)
-        c_layout.setSpacing(4)
+        c_layout.setContentsMargins(8, 6, 8, 6)
+        c_layout.setSpacing(3)
 
         t_lbl = QLabel(title)
-        t_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #64748B;")
+        t_lbl.setStyleSheet("font-size: 10.5px; font-weight: bold; color: #64748B; border: none;")
         c_layout.addWidget(t_lbl)
 
         v_lbl = QLabel(init_val)
         v_lbl.setObjectName("kpi_value")
-        v_lbl.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {val_color};")
+        v_lbl.setStyleSheet(
+            f"font-size: 15.5px; font-weight: bold; color: {val_color}; border: none;"
+        )
         c_layout.addWidget(v_lbl)
         return card
 
@@ -361,14 +428,46 @@ class FilterBuilderPage(QWidget):
             del self._rules[idx]
             self._reapply_filters()
 
+    @staticmethod
+    def _build_display_events_df(raw_df: pd.DataFrame) -> pd.DataFrame:
+        if raw_df.empty:
+            return pd.DataFrame()
+        df = raw_df.copy()
+        if "_orig_tz_offset_min" in df.columns:
+            offsets = df["_orig_tz_offset_min"].fillna(0).astype("int64")
+            if (offsets != 0).any():
+                utc_naive = pd.to_datetime(df["time:timestamp"], utc=True).dt.tz_localize(None)
+                local_dt = utc_naive + pd.to_timedelta(offsets, unit="m")
+                signs = offsets.map(
+                    lambda m: (
+                        "UTC"
+                        if int(m) == 0
+                        else f"{'+' if int(m) > 0 else '-'}"
+                        f"{abs(int(m)) // 60:02d}:{abs(int(m)) % 60:02d}"
+                    )
+                )
+                df["local_timestamp"] = local_dt.dt.strftime("%Y-%m-%d %H:%M:%S") + " " + signs
+                cols = list(df.columns)
+                cols.remove("local_timestamp")
+                ts_pos = cols.index("time:timestamp") + 1 if "time:timestamp" in cols else 0
+                cols.insert(ts_pos, "local_timestamp")
+                df = df[cols]
+            df = df.drop(columns=["_orig_tz_offset_min"], errors="ignore")
+        return df
+
     def _reapply_filters(self) -> None:
         if self._dataset is None:
+            self._filtered_dataset = None
             self.table_model.set_dataframe(pd.DataFrame())
-            self._update_kpis(0, 0, 0.0, 0.0)
+            self.events_table_model.set_dataframe(pd.DataFrame())
+            self.activity_table_model.set_dataframe(pd.DataFrame())
+            self.variant_table_model.set_dataframe(pd.DataFrame())
+            self.lbl_dropped_activities.setText("Belum ada dataset.")
+            self.lbl_waterfall_metric.setText("Belum ada filter diterapkan.")
+            self._update_kpis(0, 0, 0, 0, 0.0, 0.0)
             self._render_filter_cards()
             return
 
-        # Execute filter stack
         self._filtered_dataset, self._step_summaries = apply_filter_stack(
             self._dataset, self._rules
         )
@@ -377,49 +476,99 @@ class FilterBuilderPage(QWidget):
         total_curr = self._filtered_dataset.overview.total_cases
         total_events_orig = self._dataset.overview.total_events
         total_events_curr = self._filtered_dataset.overview.total_events
+        unique_acts = self._filtered_dataset.overview.unique_activities
+
+        variant_df, _ = compute_variant_summary(
+            self._filtered_dataset.raw_df, self._filtered_dataset.case_summary_df
+        )
+        variant_count = int(len(variant_df))
 
         retention_pct = (total_curr / total_orig * 100.0) if total_orig > 0 else 0.0
         mean_dur = self._filtered_dataset.overview.mean_cycle_time_days
 
-        # Update Waterfall text
         if self._rules:
             active_count = sum(1 for r in self._rules if r.is_enabled)
             self.lbl_waterfall_metric.setText(
                 f"{total_orig:,} → {total_curr:,} cases ({retention_pct:.2f}%)\n"
                 f"{total_events_orig:,} → {total_events_curr:,} events | "
+                f"{unique_acts:,} aktivitas | {variant_count:,} variants | "
                 f"{active_count} filter aktif"
             )
         else:
             self.lbl_waterfall_metric.setText(
-                f"Seluruh dataset utuh: {total_orig:,} cases | {total_events_orig:,} events"
+                f"Dataset utuh: {total_orig:,} cases | {total_events_orig:,} events | "
+                f"{unique_acts:,} aktivitas | {variant_count:,} variants"
             )
 
-        # Update KPIs
-        self._update_kpis(total_curr, total_orig, retention_pct, mean_dur)
+        self._update_kpis(
+            total_curr,
+            total_events_curr,
+            unique_acts,
+            variant_count,
+            retention_pct,
+            mean_dur,
+        )
 
-        # Update Table
+        # Update all 4 result tables
         self.table_model.set_dataframe(self._filtered_dataset.case_summary_df)
+        self.events_table_model.set_dataframe(
+            self._build_display_events_df(self._filtered_dataset.raw_df)
+        )
+        self.activity_table_model.set_dataframe(self._filtered_dataset.activity_freq_df)
+        self.variant_table_model.set_dataframe(variant_df)
 
-        # Re-render cards in left panel
+        self.events_table_view.resizeColumnsToContents()
+        self.activity_table_view.resizeColumnsToContents()
+        self.variant_table_view.resizeColumnsToContents()
+
+        # Update dropped activities summary (answers A.2 directly)
+        dropped = compute_dropped_activities(
+            self._dataset.raw_df, self._filtered_dataset.raw_df
+        )
+        if dropped:
+            self.lbl_dropped_activities.setText(
+                f"Aktivitas Tidak Lagi Muncul Setelah Filtering ({len(dropped)}): "
+                + ", ".join(dropped)
+            )
+            self.lbl_dropped_activities.setStyleSheet(
+                "background-color: #FEF3C7; color: #92400E; font-size: 12px; font-weight: 600; "
+                "padding: 6px 10px; border-radius: 4px; border: 1px solid #F59E0B;"
+            )
+        else:
+            self.lbl_dropped_activities.setText(
+                f"Seluruh {self._dataset.overview.unique_activities:,} aktivitas asli "
+                "masih muncul pada hasil filter saat ini."
+            )
+            self.lbl_dropped_activities.setStyleSheet(
+                "background-color: #F8FAFC; color: #334155; font-size: 12px; "
+                "padding: 6px 10px; border-radius: 4px; border: 1px solid #E2E8F0;"
+            )
+
         self._render_filter_cards()
 
     def _update_kpis(
-        self, cases: int, total_cases: int, retention_pct: float, mean_duration: float
+        self,
+        cases: int,
+        events: int,
+        activities: int,
+        variants: int,
+        retention_pct: float,
+        mean_duration: float,
     ) -> None:
-        val_total = self.card_total.findChild(QLabel, "kpi_value")
-        if val_total:
-            val_total.setText(f"{cases:,} cases")
-
-        val_ret = self.card_retention.findChild(QLabel, "kpi_value")
-        if val_ret:
-            val_ret.setText(f"{retention_pct:.2f}%")
-
-        val_dur = self.card_duration.findChild(QLabel, "kpi_value")
-        if val_dur:
-            val_dur.setText(f"{mean_duration:.2f} hari")
+        updates = [
+            (self.card_total, f"{cases:,} cases"),
+            (self.card_events, f"{events:,} events"),
+            (self.card_activities, f"{activities:,} aktivitas"),
+            (self.card_variants, f"{variants:,} variants"),
+            (self.card_retention, f"{retention_pct:.2f}%"),
+            (self.card_duration, f"{mean_duration:.2f} hari"),
+        ]
+        for card, text in updates:
+            val_lbl = card.findChild(QLabel, "kpi_value")
+            if val_lbl:
+                val_lbl.setText(text)
 
     def _render_filter_cards(self) -> None:
-        # Clear existing cards layout
         while self.cards_layout.count() > 1:
             child = self.cards_layout.takeAt(0)
             if child is not None:
@@ -440,7 +589,7 @@ class FilterBuilderPage(QWidget):
             QMessageBox.information(
                 self,
                 "Pilih Baris Kasus",
-                "Silakan pilih salah satu kasus dari tabel terlebih dahulu.",
+                "Silakan pilih salah satu kasus dari tabel Data Kasus terlebih dahulu.",
             )
             return
         row = selected_indexes[0].row()
@@ -465,11 +614,10 @@ class FilterBuilderPage(QWidget):
             )
             return
 
-        default_name = "filtered_cases.csv"
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             "Ekspor Kasus Hasil Saringan ke CSV",
-            default_name,
+            "filtered_cases.csv",
             "CSV Files (*.csv)",
         )
         if not file_path:
@@ -483,7 +631,47 @@ class FilterBuilderPage(QWidget):
                 "Ekspor Berhasil",
                 f"Berhasil mengekspor {cnt:,} kasus ke:\n{file_path}",
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(
                 self, "Gagal Ekspor", f"Terjadi kesalahan saat mengekspor CSV:\n{exc}"
+            )
+
+    def _on_export_xes_clicked(self) -> None:
+        if self._filtered_dataset is None or self._filtered_dataset.raw_df.empty:
+            QMessageBox.information(
+                self,
+                "Tidak Ada Data",
+                "Tidak ada event log yang dapat diekspor pada hasil filter saat ini.",
+            )
+            return
+
+        default_name = "filtered_sublog.xes"
+        if self._dataset is not None:
+            stem = Path(self._dataset.file_path).stem
+            if stem.endswith(".xes"):
+                stem = stem[:-4]
+            if stem:
+                default_name = f"{stem}_filtered.xes"
+
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Ekspor Sublog Hasil Filter ke XES",
+            default_name,
+            "XES Files (*.xes *.xes.gz);;All Files (*)",
+        )
+        if not file_path:
+            return
+
+        try:
+            saved = export_filtered_xes(self._filtered_dataset, Path(file_path))
+            ev_cnt = len(self._filtered_dataset.raw_df)
+            cs_cnt = len(self._filtered_dataset.case_summary_df)
+            QMessageBox.information(
+                self,
+                "Ekspor XES Berhasil",
+                f"Berhasil mengekspor sublog ({cs_cnt:,} cases, {ev_cnt:,} events) ke:\n{saved}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(
+                self, "Gagal Ekspor XES", f"Terjadi kesalahan saat mengekspor XES:\n{exc}"
             )

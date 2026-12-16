@@ -1,1 +1,1 @@
-"""Automated test suite for BPIC17 Event Log Analyzer."""
+"""Automated test suite for Process Mining Studio."""

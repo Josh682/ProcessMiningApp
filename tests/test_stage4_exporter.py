@@ -1,36 +1,38 @@
-"""Unit and integration tests for Stage 4: Case Explorer, Reset/Re-run, and Atomic CSV Export."""
+"""Unit and integration tests for general-purpose CSV, JSON, and XES exporters & MainWindow."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
-from unittest.mock import patch
 
 import pandas as pd
+import pm4py
 import pytest
 from PySide6.QtWidgets import QApplication
 
 # Set headless Qt offscreen platform
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from core.analyzers import run_all_required_analyses
+from core.discovery import prepare_pm4py_event_dataframe, run_process_discovery
+from core.evaluator import evaluate_model_quality
 from core.exporter import (
-    CASES_COLUMNS_BY_EXERCISE,
-    export_exercise_cases_csv,
-    export_summary_csv,
-    get_canonical_exercise_csv_filename,
+    export_discovery_comparison_csv,
+    export_discovery_report_json,
+    export_filtered_cases_csv,
+    export_filtered_xes,
 )
 from core.models import (
-    EXERCISE_CODES,
-    AnalysisResult,
     CSVExportIOError,
+    DiscoveryAlgorithm,
+    DiscoveryConfig,
+    DiscoveryResult,
     ExportPrerequisiteError,
     LoadedDataset,
+    ModelEvaluationResult,
 )
+from tests.conftest import make_dataset_from_records
 from ui.main_window import AppState, MainWindow
-from ui.pages.ex11_7_page import Ex11_7Page
-from ui.pages.ex11_15_18_page import Ex11_15_18Page
-from ui.pages.ex11_22_page import Ex11_22Page
 
 
 @pytest.fixture(scope="session")
@@ -43,253 +45,84 @@ def qapp() -> QApplication:
     return app
 
 
-# ==============================================================================
-# 1. Tests for export_summary_csv (M4.2)
-# ==============================================================================
-
-
-def test_export_summary_csv_happy_path(
-    edge_cases_dataset: LoadedDataset, tmp_path: Path
+def test_export_filtered_cases_csv_atomic_and_rounding(
+    tmp_path: Path, edge_cases_dataset: LoadedDataset
 ) -> None:
-    """Test successful export of summary_results.csv with 8 rows and sanitized filename."""
-    results = run_all_required_analyses(edge_cases_dataset)
-    output_file = tmp_path / "summary_results.csv"
+    """General CSV exporter writes utf-8-sig atomic CSV with rounded cycle times."""
+    out_file = tmp_path / "filtered_cases.csv"
+    saved = export_filtered_cases_csv(edge_cases_dataset.case_summary_df, out_file)
 
-    # Pass an unsanitized absolute path as dataset_filename
-    dirty_path = "/Users/test_user/secret_folder/BPI_Challenge_2017.xes.gz"
-    res_path = export_summary_csv(results, dirty_path, output_file)
+    assert saved.exists()
+    assert not (tmp_path / "filtered_cases.csv.tmp").exists()
 
-    assert res_path == output_file
-    assert output_file.exists()
-
-    # Read back and verify format
-    df = pd.read_csv(output_file, encoding="utf-8-sig")
-    assert len(df) == 8
-    assert list(df["exercise_code"]) == list(EXERCISE_CODES)
-
-    expected_cols = [
-        "exercise_code",
-        "title",
-        "filter_rule",
-        "case_count",
-        "total_cases_denominator",
-        "percentage",
-        "mean_cycle_time_days",
-        "dataset_filename",
-        "executed_at",
-    ]
-    assert list(df.columns) == expected_cols
-
-    # Verify privacy sanitization: only basename is present
-    for fn in df["dataset_filename"]:
-        assert fn == "BPI_Challenge_2017.xes.gz"
-        assert "secret_folder" not in fn
-        assert "test_user" not in fn
-
-    # Verify ISO-8601 UTC timestamp format
-    for ts in df["executed_at"]:
-        assert ts.endswith("Z")
-        assert "T" in ts
-
-    # Verify atomic write: no temp file left behind
-    temp_file = output_file.with_name(f"{output_file.name}.tmp")
-    assert not temp_file.exists()
+    df = pd.read_csv(saved, encoding="utf-8-sig")
+    assert len(df) == len(edge_cases_dataset.case_summary_df)
+    assert "case_id" in df.columns
 
 
-def test_export_summary_csv_prerequisite_error(tmp_path: Path) -> None:
-    """Test EC-07.1: ExportPrerequisiteError raised when results dict is empty or incomplete."""
-    out_file = tmp_path / "summary_test.csv"
-
-    # Empty dict
-    with pytest.raises(ExportPrerequisiteError) as exc_info:
-        export_summary_csv({}, "test.xes", out_file)
-    assert "ERR_EXPORT_PREREQUISITE" in exc_info.value.code
-
-    # Incomplete dict (missing some exercises)
-    incomplete_results = {
-        "11.7 A": AnalysisResult(
-            exercise_code="11.7 A",
-            title="Total",
-            filter_rule="rule",
-            case_count=10,
-            total_cases=10,
-            mean_cycle_time_days=1.0,
-            percentage=100.0,
-            matched_cases_df=pd.DataFrame(),
-        )
-    }
-    with pytest.raises(ExportPrerequisiteError):
-        export_summary_csv(incomplete_results, "test.xes", out_file)
-
-
-def test_export_summary_csv_io_error(
-    edge_cases_dataset: LoadedDataset, tmp_path: Path
-) -> None:
-    """Test EC-07.2: CSVExportIOError raised when target directory is invalid / unwritable."""
-    results = run_all_required_analyses(edge_cases_dataset)
-
-    # Use a non-existent parent directory where creating file is impossible
-    invalid_path = tmp_path / "non_existent_dir_123" / "forbidden_summary.csv"
-
+def test_export_filtered_cases_csv_io_error(tmp_path: Path) -> None:
+    """Exporting CSV to a directory path raises CSVExportIOError cleanly."""
     with pytest.raises(CSVExportIOError) as exc_info:
-        export_summary_csv(results, "test.xes", invalid_path)
-
-    assert "ERR_EXPORT_IO_PERMISSION" in exc_info.value.code
-    # Temp file should not exist
-    temp_file = invalid_path.with_name(f"{invalid_path.name}.tmp")
-    assert not temp_file.exists()
+        export_filtered_cases_csv(pd.DataFrame({"case_id": ["C1"]}), tmp_path)
+    assert exc_info.value.code == "ERR_EXPORT_IO_PERMISSION"
 
 
-# ==============================================================================
-# 2. Tests for export_exercise_cases_csv (M4.2)
-# ==============================================================================
-
-
-def test_get_canonical_exercise_csv_filename() -> None:
-    """Test canonical file naming helper."""
-    assert get_canonical_exercise_csv_filename("11.7 C") == "cases_11_7_C.csv"
-    assert get_canonical_exercise_csv_filename("11.7 D") == "cases_11_7_D.csv"
-    assert get_canonical_exercise_csv_filename("11.7 E") == "cases_11_7_E.csv"
-    assert get_canonical_exercise_csv_filename("11.15") == "cases_11_15.csv"
-    assert get_canonical_exercise_csv_filename("11.18") == "cases_11_18.csv"
-    assert get_canonical_exercise_csv_filename("11.22") == "cases_11_22.csv"
-
-
-def test_export_exercise_cases_11_7_c(
-    edge_cases_dataset: LoadedDataset, tmp_path: Path
+def test_export_discovery_report_json_and_comparison_prerequisite(
+    tmp_path: Path, edge_cases_dataset: LoadedDataset
 ) -> None:
-    """Test export of cases_11_7_C.csv with evidence_orig_indices."""
-    results = run_all_required_analyses(edge_cases_dataset)
-    res_11_7_c = results["11.7 C"]
-
-    out_file = tmp_path / "cases_11_7_C.csv"
-    export_exercise_cases_csv(res_11_7_c, out_file)
-
-    assert out_file.exists()
-    df = pd.read_csv(out_file, encoding="utf-8-sig")
-
-    expected_cols = CASES_COLUMNS_BY_EXERCISE["11.7 C"]
-    assert list(df.columns) == expected_cols
-
-    # Verify evidence_orig_indices is formatted with semicolons
-    if not df.empty:
-        # Check first non-empty evidence
-        first_ev = str(df["evidence_orig_indices"].iloc[0])
-        assert isinstance(first_ev, str)
-
-
-def test_export_exercise_cases_11_15_and_11_18(
-    edge_cases_dataset: LoadedDataset, tmp_path: Path
-) -> None:
-    """Test export of cases_11_15.csv and cases_11_18.csv."""
-    results = run_all_required_analyses(edge_cases_dataset)
-
-    # 11.15
-    res_15 = results["11.15"]
-    out_15 = tmp_path / "cases_11_15.csv"
-    export_exercise_cases_csv(res_15, out_15)
-    df_15 = pd.read_csv(out_15, encoding="utf-8-sig")
-    assert list(df_15.columns) == CASES_COLUMNS_BY_EXERCISE["11.15"]
-
-    # 11.18
-    res_18 = results["11.18"]
-    out_18 = tmp_path / "cases_11_18.csv"
-    export_exercise_cases_csv(res_18, out_18)
-    df_18 = pd.read_csv(out_18, encoding="utf-8-sig")
-    assert list(df_18.columns) == CASES_COLUMNS_BY_EXERCISE["11.18"]
-
-
-def test_export_exercise_cases_11_22(
-    edge_cases_dataset: LoadedDataset, tmp_path: Path
-) -> None:
-    """Test export of cases_11_22.csv with following pair indices and timestamps."""
-    results = run_all_required_analyses(edge_cases_dataset)
-    res_22 = results["11.22"]
-
-    out_22 = tmp_path / "cases_11_22.csv"
-    export_exercise_cases_csv(res_22, out_22)
-    df_22 = pd.read_csv(out_22, encoding="utf-8-sig")
-    assert list(df_22.columns) == CASES_COLUMNS_BY_EXERCISE["11.22"]
-
-
-def test_export_exercise_cases_zero_matches(tmp_path: Path) -> None:
-    """Test EC-07.3: Exercise producing 0 cases exports valid CSV with header and 0 rows."""
-    from core.analyzers import _build_empty_matched_11_15
-
-    zero_res = AnalysisResult(
-        exercise_code="11.15",
-        title="Zero Matches Test",
-        filter_rule="rule",
-        case_count=0,
-        total_cases=100,
-        mean_cycle_time_days=None,
-        percentage=0.0,
-        matched_cases_df=_build_empty_matched_11_15(),
-        evidence_event_indices={},
+    """General discovery JSON export succeeds and empty comparison CSV raises prerequisite."""
+    cfg = DiscoveryConfig(algorithm=DiscoveryAlgorithm.INDUCTIVE_MINER)
+    disc = run_process_discovery(edge_cases_dataset, cfg, render=False)
+    eval_df, *_ = prepare_pm4py_event_dataframe(edge_cases_dataset, cfg)
+    ev = evaluate_model_quality(
+        eval_df=eval_df,
+        net=disc.net,
+        initial_marking=disc.initial_marking,
+        final_marking=disc.final_marking,
+        soundness_timeout_sec=10.0,
     )
 
-    out_file = tmp_path / "cases_11_15_zero.csv"
-    export_exercise_cases_csv(zero_res, out_file)
+    out_json = tmp_path / "report.json"
+    saved_json = export_discovery_report_json(disc, ev, out_json)
+    payload = json.loads(saved_json.read_text(encoding="utf-8"))
+    assert payload["algorithm"] == "Inductive Miner"
+    assert payload["evaluation"]["metrics"]["fitness"]["value"] is not None
 
-    assert out_file.exists()
-    df = pd.read_csv(out_file, encoding="utf-8-sig")
-    assert len(df) == 0
-    assert list(df.columns) == CASES_COLUMNS_BY_EXERCISE["11.15"]
+    empty_history: dict[
+        DiscoveryAlgorithm, tuple[DiscoveryResult, ModelEvaluationResult | None]
+    ] = {}
+    with pytest.raises(ExportPrerequisiteError):
+        export_discovery_comparison_csv(empty_history, tmp_path / "empty.csv")
 
 
-# ==============================================================================
-# 3. Tests for GUI Reset/Re-run and Export Buttons (M4.1 & M4.2)
-# ==============================================================================
+def test_export_filtered_xes_empty_prerequisite_and_roundtrip(
+    tmp_path: Path, edge_cases_dataset: LoadedDataset
+) -> None:
+    """General XES exporter rejects empty logs and exports valid readable XES."""
+    empty_ds = make_dataset_from_records([])
+    with pytest.raises(ExportPrerequisiteError):
+        export_filtered_xes(empty_ds, tmp_path / "empty.xes")
+
+    out_xes = tmp_path / "exported_general.xes"
+    saved = export_filtered_xes(edge_cases_dataset, out_xes)
+    assert saved.exists()
+    parsed = pm4py.read_xes(str(saved))
+    assert not parsed.empty
 
 
-def test_main_window_reset_rerun_in_memory(
+def test_main_window_reimport_resets_general_pages_in_memory(
     qapp: QApplication, edge_cases_dataset: LoadedDataset
 ) -> None:
-    """Test Invariant 3: Reset / Re-run All recalculates in-memory without re-parsing disk."""
+    """Verify importing another dataset resets general pages and returns to Overview."""
     win = MainWindow()
     win._on_import_succeeded(edge_cases_dataset)
+    win._navigate_to_page(4)
+    assert win.stacked_widget.currentIndex() == 4
 
-    # Run initial analysis
-    results = run_all_required_analyses(edge_cases_dataset)
-    win._on_analysis_succeeded(results)
-    assert win._state == AppState.RESULTS_READY
-    assert len(win._results_cache) == 8
-
-    # Trigger reset and re-run
-    with patch.object(win, "_start_analysis") as mock_start:
-        win._on_reset_rerun_clicked()
-        assert len(win._results_cache) == 0
-        mock_start.assert_called_once()
+    win._on_import_succeeded(edge_cases_dataset)
+    assert win._state == AppState.DATASET_READY
+    assert win.stacked_widget.currentIndex() == 0
+    assert win.page_overview.activity_table_model.rowCount() > 0
 
     win.close()
-    qapp.processEvents()
-
-
-def test_analytical_pages_export_buttons_exist(
-    qapp: QApplication, edge_cases_dataset: LoadedDataset
-) -> None:
-    """Verify export buttons are instantiated and accessible on analytical pages."""
-    results = run_all_required_analyses(edge_cases_dataset)
-
-    # Page 11.7
-    page_7 = Ex11_7Page()
-    page_7.set_results(results)
-    assert hasattr(page_7, "btn_export")
-    assert page_7.btn_export.text() == "Export Selected Category CSV"
-    page_7.close()
-
-    # Page 11.15 & 11.18
-    page_15_18 = Ex11_15_18Page()
-    page_15_18.set_results(results["11.15"], results["11.18"])
-    assert hasattr(page_15_18, "btn_export_15")
-    assert hasattr(page_15_18, "btn_export_18")
-    page_15_18.close()
-
-    # Page 11.22
-    page_22 = Ex11_22Page()
-    page_22.set_results(results["11.22"])
-    assert hasattr(page_22, "btn_export")
-    assert page_22.btn_export.text() == "Export 11.22 CSV"
-    page_22.close()
-
     qapp.processEvents()

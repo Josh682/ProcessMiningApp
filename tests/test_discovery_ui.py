@@ -22,6 +22,7 @@ from core.models import (
 )
 from tests.conftest import make_dataset_from_records, make_record
 from ui.main_window import AppState, MainWindow
+from ui.pages.comparison_page import ModelComparisonPage
 from ui.pages.discovery_page import DiscoveryPage
 from ui.pages.overview_page import OverviewPage
 from ui.workers import DiscoveryWorker, EvaluationWorker
@@ -200,16 +201,110 @@ def test_discovery_and_evaluation_workers(simple_ui_dataset: LoadedDataset) -> N
 def test_main_window_stage2_navigation_and_dataset_reset(
     qapp: QApplication, simple_ui_dataset: LoadedDataset
 ) -> None:
-    """Verify MainWindow integrates DiscoveryPage at index 6 and syncs sidebar selection."""
+    """Verify MainWindow integrates DiscoveryPage at index 1 and syncs sidebar selection."""
     win = MainWindow()
     win._on_import_succeeded(simple_ui_dataset)
     assert win._state == AppState.DATASET_READY
     assert win.page_discovery.btn_run_discovery.isEnabled() is True
 
-    win._navigate_to_page(6)
-    assert win.stacked_widget.currentIndex() == 6
-    assert win._nav_buttons_by_index[6].isChecked() is True
+    win._navigate_to_page(1)
+    assert win.stacked_widget.currentIndex() == 1
+    assert win._nav_buttons_by_index[1].isChecked() is True
     assert win._nav_buttons_by_index[0].isChecked() is False
 
     win.close()
+    qapp.processEvents()
+
+
+def test_general_purpose_main_window_has_no_bpic17_exercise_tabs(
+    qapp: QApplication, simple_ui_dataset: LoadedDataset
+) -> None:
+    """Verify BPIC17 Exercise tabs and Chapter-11-only toolbar buttons are removed."""
+    win = MainWindow()
+    win.show()
+    win._on_import_succeeded(simple_ui_dataset)
+
+    assert len(win.nav_buttons) == 5
+    assert win.stacked_widget.count() == 5
+    assert [btn.text() for btn in win.nav_buttons] == [
+        "Overview && Status Log",
+        "Process Discovery",
+        "Perbandingan 3 Algoritma",
+        "Case Explorer",
+        "Filter Builder (Disco)",
+    ]
+    assert not hasattr(win, "btn_run_analysis")
+    assert not hasattr(win, "btn_reset_rerun")
+    assert not hasattr(win, "btn_export_summary")
+    assert not hasattr(win, "page_11_7")
+
+    for idx in (0, 1, 2, 3, 4):
+        win._navigate_to_page(idx)
+        assert win.stacked_widget.currentIndex() == idx
+
+    win.close()
+    qapp.processEvents()
+
+
+def test_discovery_page_heuristics_params_and_3_model_comparison(
+    qapp: QApplication, simple_ui_dataset: LoadedDataset
+) -> None:
+    """Section B: Verify Heuristics controls, param warning, and 3-algorithm comparison table."""
+    page = DiscoveryPage()
+    comp_page = ModelComparisonPage()
+    page.history_updated.connect(comp_page.set_history)
+    comp_page.request_view_model.connect(page.activate_cached_model)
+    page.show()
+    comp_page.show()
+    page.set_dataset(simple_ui_dataset)
+
+    # Index 2 is Heuristics Miner
+    page.combo_algorithm.setCurrentIndex(2)
+    assert page.heuristics_params_widget.isVisible() is True
+    assert "Default PM4Py" in page.lbl_param_status.text()
+
+    page.spin_heu_dep.setValue(0.80)
+    assert "berbeda dari default" in page.lbl_param_status.text()
+    cfg_custom = page.build_current_config()
+    assert cfg_custom.algorithm == DiscoveryAlgorithm.HEURISTICS_MINER
+    assert cfg_custom.dependency_threshold == pytest.approx(0.80)
+
+    page.btn_reset_heu_defaults.click()
+    assert page.spin_heu_dep.value() == pytest.approx(0.50)
+    assert "Default PM4Py" in page.lbl_param_status.text()
+
+    # Run all 3 miners into DiscoveryPage and check comparison_table on ModelComparisonPage
+    for algo in (
+        DiscoveryAlgorithm.ALPHA_MINER,
+        DiscoveryAlgorithm.HEURISTICS_MINER,
+        DiscoveryAlgorithm.INDUCTIVE_MINER,
+    ):
+        res = run_process_discovery(
+            simple_ui_dataset, DiscoveryConfig(algorithm=algo), render=True
+        )
+        page.set_discovery_result(res)
+
+    # All 3 columns (Alpha=0, Heuristics=1, Inductive=2) should be populated
+    for col in (0, 1, 2):
+        places_item = comp_page.comparison_table.item(1, col)
+        arcs_item = comp_page.comparison_table.item(5, col)
+        assert places_item is not None and places_item.text() != "-"
+        assert arcs_item is not None and arcs_item.text() != "-"
+
+    # Quick switch back to Alpha Miner displays cached model cleanly
+    comp_page._switch_buttons[DiscoveryAlgorithm.ALPHA_MINER].click()
+    assert page._current_discovery is not None
+    assert page._current_discovery.config.algorithm == DiscoveryAlgorithm.ALPHA_MINER
+
+    # Verify DiscoveryWorker runs Heuristics Miner cleanly
+    heu_worker = DiscoveryWorker(
+        simple_ui_dataset, DiscoveryConfig(algorithm=DiscoveryAlgorithm.HEURISTICS_MINER)
+    )
+    out: list[Any] = []
+    heu_worker.discovery_succeeded.connect(out.append)
+    heu_worker.run()
+    assert len(out) == 1 and out[0].algorithm_label == "Heuristics Miner"
+
+    comp_page.close()
+    page.close()
     qapp.processEvents()

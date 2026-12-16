@@ -7,19 +7,27 @@ from pathlib import Path
 
 import pandas as pd
 
-from core.exporter import export_filtered_cases_csv
+from core.exporter import export_filtered_cases_csv, export_filtered_xes
 from core.filters import (
     AttributeFilterRule,
+    AttributeMatchMode,
     EndpointsFilterRule,
     FilterMode,
+    FilterScope,
     FollowerFilterRule,
     FollowerType,
     PerformanceFilterRule,
     TimeframeFilterRule,
     TimeframeMode,
+    TimeframeTimezoneMode,
+    VariantFilterRule,
+    VariantMatchMode,
     apply_filter_stack,
+    compute_dropped_activities,
+    compute_variant_summary,
     evaluate_rule,
 )
+from core.metrics import build_loaded_dataset
 from core.models import LoadedDataset
 from tests.conftest import make_dataset_from_records, make_record
 
@@ -285,22 +293,248 @@ def test_filter_builder_page_and_main_window_integration(
     assert len(page._rules) == 0
     assert page.table_model.rowCount() == len(edge_cases_dataset.case_summary_df)
 
-    # MainWindow navigation integration (6 Tahap 1 pages + DiscoveryPage in Tahap 2 = 7)
+    # MainWindow navigation integration (5 general-purpose pages)
     win = MainWindow()
     win._on_import_succeeded(edge_cases_dataset)
-    assert len(win.nav_buttons) == 7
-    assert win.stacked_widget.count() == 7
+    assert len(win.nav_buttons) == 5
+    assert win.stacked_widget.count() == 5
 
-    # Navigate to Filter Builder
-    win._navigate_to_page(5)
-    assert win.stacked_widget.currentIndex() == 5
+    # Navigate to Filter Builder (index 4)
+    win._navigate_to_page(4)
+    assert win.stacked_widget.currentIndex() == 4
 
-    # Test drilldown routing from FilterBuilderPage to Case Explorer (index 4)
+    # Test drilldown routing from FilterBuilderPage to Case Explorer (index 3)
     first_case = edge_cases_dataset.case_summary_df["case_id"].iloc[0]
     win.page_filter_builder.request_case_drilldown.emit(first_case, "Disco Filter", None)
-    assert win.stacked_widget.currentIndex() == 4
+    assert win.stacked_widget.currentIndex() == 3
     assert win.page_case_explorer._current_case_id == first_case
 
     win.close()
+    page.close()
+
+
+def test_event_level_prefix_lifecycle_numeric_and_xes_roundtrip(tmp_path: Path) -> None:
+    """Verify A.1 (prefix event filter + XES export), A.2 (lifecycle + dropped), and A.3."""
+    records = [
+        {
+            **make_record(1, "C1", "A_SUBMITTED", "2024-01-01T00:00:00Z", life="COMPLETE"),
+            "case:AMOUNT_REQ": 10000,
+        },
+        {
+            **make_record(2, "C1", "W_Handle", "2024-01-01T01:00:00Z", life="SCHEDULE"),
+            "case:AMOUNT_REQ": 10000,
+        },
+        {
+            **make_record(3, "C1", "A_DECLINED", "2024-01-01T02:00:00Z", life="COMPLETE"),
+            "case:AMOUNT_REQ": 10000,
+        },
+        {
+            **make_record(4, "C2", "A_SUBMITTED", "2024-01-02T00:00:00Z", life="COMPLETE"),
+            "case:AMOUNT_REQ": 20000,
+        },
+        {
+            **make_record(5, "C2", "A_APPROVED", "2024-01-02T01:00:00Z", life="COMPLETE"),
+            "case:AMOUNT_REQ": 20000,
+        },
+        {
+            **make_record(6, "C3", "O_CREATED", "2024-01-03T00:00:00Z", life="COMPLETE"),
+            "case:AMOUNT_REQ": 25000,
+        },
+    ]
+    ds = make_dataset_from_records(records, "bpic12_synth.xes")
+
+    # A.1: Event-level prefix "A_" -> drops W_Handle & O_CREATED; drops C3 (0 A_ events left)
+    rule_a = AttributeFilterRule(
+        attribute_name="concept:name",
+        match_mode=AttributeMatchMode.PREFIX,
+        value_prefix="A_",
+        filter_scope=FilterScope.EVENT_LEVEL,
+        mode=FilterMode.KEEP_CASES,
+    )
+    ds_a, _ = apply_filter_stack(ds, [rule_a])
+    assert ds_a.overview.total_cases == 2
+    assert ds_a.overview.total_events == 4
+    assert set(ds_a.raw_df["concept:name"].unique()) == {"A_SUBMITTED", "A_DECLINED", "A_APPROVED"}
+
+    # Export BPIC2012_A.xes and re-import + stack Endpoints A_SUBMITTED -> A_DECLINED (A.5)
+    xes_out = export_filtered_xes(ds_a, tmp_path / "BPIC2012_A.xes")
+    assert xes_out.exists() and xes_out.stat().st_size > 0
+    reloaded = build_loaded_dataset(xes_out)
+    assert reloaded.overview.total_cases == 2
+    assert reloaded.overview.total_events == 4
+
+    rule_ep = EndpointsFilterRule(start_activities=["A_SUBMITTED"], end_activities=["A_DECLINED"])
+    ds_ep, _ = apply_filter_stack(reloaded, [rule_ep])
+    assert list(ds_ep.case_summary_df["case_id"]) == ["C1"]
+
+    # A.2: Event-level Lifecycle COMPLETE -> W_Handle disappears
+    rule_life = AttributeFilterRule(
+        attribute_name="lifecycle:transition",
+        selected_values=["COMPLETE"],
+        filter_scope=FilterScope.EVENT_LEVEL,
+        mode=FilterMode.KEEP_CASES,
+    )
+    ds_life, _ = apply_filter_stack(ds, [rule_life])
+    assert ds_life.overview.total_events == 5
+    dropped = compute_dropped_activities(ds.raw_df, ds_life.raw_df)
+    assert dropped == ["W_Handle"]
+
+    # A.3: Case attribute AMOUNT_REQ in [10000, 20000] inclusive
+    rule_amt = AttributeFilterRule(
+        attribute_name="case:AMOUNT_REQ",
+        match_mode=AttributeMatchMode.NUMERIC_RANGE,
+        min_value=10000.0,
+        max_value=20000.0,
+        filter_scope=FilterScope.CASE_LEVEL,
+        mode=FilterMode.KEEP_CASES,
+    )
+    ds_amt, _ = apply_filter_stack(ds, [rule_amt])
+    assert set(ds_amt.case_summary_df["case_id"]) == {"C1", "C2"}
+
+
+def test_original_timezone_timeframe_and_variants(tmp_path: Path) -> None:
+    """Verify A.6 (original timezone Nov 2011 filter) and A.7 (variant summary + Top-K)."""
+    xes_content = """<?xml version="1.0" encoding="UTF-8" ?>
+<log xes.version="1.0" xmlns="http://www.xes-standard.org/">
+  <trace>
+    <string key="concept:name" value="C_NOV_LOCAL"/>
+    <event>
+      <string key="concept:name" value="A_SUBMITTED"/>
+      <date key="time:timestamp" value="2011-11-01T00:30:00.000+01:00"/>
+    </event>
+    <event>
+      <string key="concept:name" value="A_DECLINED"/>
+      <date key="time:timestamp" value="2011-12-01T00:30:00.000+01:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="concept:name" value="C_OCT_LOCAL"/>
+    <event>
+      <string key="concept:name" value="A_SUBMITTED"/>
+      <date key="time:timestamp" value="2011-10-31T23:30:00.000+01:00"/>
+    </event>
+    <event>
+      <string key="concept:name" value="A_APPROVED"/>
+      <date key="time:timestamp" value="2011-11-15T12:00:00.000+01:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="concept:name" value="C_NOV_ONLY"/>
+    <event>
+      <string key="concept:name" value="A_SUBMITTED"/>
+      <date key="time:timestamp" value="2011-11-10T10:00:00.000+01:00"/>
+    </event>
+    <event>
+      <string key="concept:name" value="A_DECLINED"/>
+      <date key="time:timestamp" value="2011-11-20T10:00:00.000+01:00"/>
+    </event>
+  </trace>
+</log>
+"""
+    xes_path = tmp_path / "tz_nov.xes"
+    xes_path.write_text(xes_content, encoding="utf-8")
+    ds = build_loaded_dataset(xes_path)
+
+    assert "UTC+01:00" in ds.overview.original_tz_label
+
+    # Original local time Nov 2011 start: C_NOV_LOCAL (2011-11-01 00:30+01:00) & C_NOV_ONLY
+    rule_nov_local = TimeframeFilterRule(
+        start_time_utc=datetime(2011, 11, 1, 0, 0, 0, tzinfo=UTC),
+        end_time_utc=datetime(2011, 11, 30, 23, 59, 59, 999999, tzinfo=UTC),
+        timeframe_mode=TimeframeMode.STARTED_IN_TIMEFRAME,
+        timezone_mode=TimeframeTimezoneMode.ORIGINAL_LOCAL,
+    )
+    ds_nov, _ = apply_filter_stack(ds, [rule_nov_local])
+    assert set(ds_nov.case_summary_df["case_id"]) == {"C_NOV_LOCAL", "C_NOV_ONLY"}
+    assert ds_nov.overview.total_events == 4  # All events of C_NOV_LOCAL preserved (incl. Dec!)
+
+    # Stack check: how many of those have event after Nov 2011 (end >= 2011-12-01 local)
+    rule_after_nov = TimeframeFilterRule(
+        start_time_utc=datetime(2011, 12, 1, 0, 0, 0, tzinfo=UTC),
+        end_time_utc=None,
+        timeframe_mode=TimeframeMode.COMPLETED_IN_TIMEFRAME,
+        timezone_mode=TimeframeTimezoneMode.ORIGINAL_LOCAL,
+    )
+    ds_after, _ = apply_filter_stack(ds_nov, [rule_after_nov])
+    assert list(ds_after.case_summary_df["case_id"]) == ["C_NOV_LOCAL"]
+
+    # Variant summary & Top-1 variant filter
+    var_df, _ = compute_variant_summary(ds.raw_df, ds.case_summary_df)
+    assert len(var_df) == 2
+    assert var_df.iloc[0]["case_count"] == 2
+    assert var_df.iloc[0]["variant_trace"] == "A_SUBMITTED → A_DECLINED"
+
+    rule_top1 = VariantFilterRule(top_k=1, variant_match_mode=VariantMatchMode.TOP_K)
+    ds_top1, _ = apply_filter_stack(ds, [rule_top1])
+    assert set(ds_top1.case_summary_df["case_id"]) == {"C_NOV_LOCAL", "C_NOV_ONLY"}
+
+
+def test_filter_builder_section_a_ui_tabs_and_dialog(tmp_path: Path) -> None:
+    """Verify FilterBuilderPage KPIs (events/activities/variants), tabs, and AddFilterDialog."""
+    import os
+
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from ui.dialogs.filter_dialog import AddFilterDialog
+    from ui.pages.filter_page import FilterBuilderPage
+
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(["-platform", "offscreen"])
+
+    records = [
+        make_record(1, "C1", "A_SUBMITTED", "2024-01-01T00:00:00Z", life="COMPLETE"),
+        make_record(2, "C1", "W_Extra", "2024-01-01T01:00:00Z", life="START"),
+        make_record(3, "C2", "A_SUBMITTED", "2024-01-02T00:00:00Z", life="COMPLETE"),
+    ]
+    ds = make_dataset_from_records(records, "ui_sec_a.xes")
+
+    page = FilterBuilderPage()
+    page.set_dataset(ds)
+
+    assert page.result_tabs.count() == 4
+    assert page.events_table_model.rowCount() == 3
+    assert page.activity_table_model.rowCount() == 2
+    assert page.variant_table_model.rowCount() == 2
+
+    lbl_var = page.card_variants.findChild(QLabel, "kpi_value")
+    assert lbl_var is not None and "2 variants" in lbl_var.text()
+
+    # Apply event-level COMPLETE filter via page
+    page._rules.append(
+        AttributeFilterRule(
+            attribute_name="lifecycle:transition",
+            selected_values=["COMPLETE"],
+            filter_scope=FilterScope.EVENT_LEVEL,
+        )
+    )
+    page._reapply_filters()
+    assert page.events_table_model.rowCount() == 2
+    assert "W_Extra" in page.lbl_dropped_activities.text()
+
+    # Verify AddFilterDialog creates Prefix and Top-K Variant rules cleanly
+    dlg_prefix = AddFilterDialog(ds)
+    dlg_prefix.combo_type.setCurrentIndex(0)
+    dlg_prefix.combo_attr_scope.setCurrentIndex(1)  # Event-Level
+    dlg_prefix.combo_attr_match_mode.setCurrentIndex(1)  # Prefix
+    dlg_prefix.edit_attr_prefix.setText("A_")
+    dlg_prefix._on_apply_clicked()
+    r_pref = dlg_prefix.get_rule()
+    assert isinstance(r_pref, AttributeFilterRule)
+    assert r_pref.filter_scope == FilterScope.EVENT_LEVEL
+    assert r_pref.match_mode == AttributeMatchMode.PREFIX
+    assert r_pref.value_prefix == "A_"
+
+    dlg_var = AddFilterDialog(ds)
+    dlg_var.combo_type.setCurrentIndex(5)  # Variant Filter
+    dlg_var.spin_variant_top_k.setValue(1)
+    dlg_var._on_apply_clicked()
+    r_var = dlg_var.get_rule()
+    assert isinstance(r_var, VariantFilterRule)
+    assert r_var.top_k == 1
+
+    dlg_prefix.close()
+    dlg_var.close()
     page.close()
 

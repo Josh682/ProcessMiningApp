@@ -11,21 +11,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import pandas as pd
 
-# Canonical Exercise Codes for Chapter 11
-EXERCISE_CODES: tuple[str, ...] = (
-    "11.7 A",
-    "11.7 B",
-    "11.7 C",
-    "11.7 D",
-    "11.7 E",
-    "11.15",
-    "11.18",
-    "11.22",
-)
-
-
-class BPICAnalyzerError(Exception):
-    """Base exception for all BPIC17 Analyzer domain errors."""
+class ProcessMiningError(Exception):
+    """Base exception for all Process Mining Studio domain errors."""
 
     def __init__(self, code: str, user_message: str, detail: str = "") -> None:
         self.code = code
@@ -34,7 +21,7 @@ class BPICAnalyzerError(Exception):
         super().__init__(user_message if not detail else f"{user_message} ({detail})")
 
 
-class XESFileNotFoundError(BPICAnalyzerError):
+class XESFileNotFoundError(ProcessMiningError):
     """Raised when the target XES/XES.GZ file does not exist or is empty (0 bytes)."""
 
     def __init__(self, file_path: str | Path, detail: str = "") -> None:
@@ -47,7 +34,7 @@ class XESFileNotFoundError(BPICAnalyzerError):
         )
 
 
-class InvalidXESFormatError(BPICAnalyzerError):
+class InvalidXESFormatError(ProcessMiningError):
     """Raised when the file is corrupt, not valid XML/gzip, or fails pm4py.read_xes()."""
 
     def __init__(self, user_message: str, detail: str = "") -> None:
@@ -58,7 +45,7 @@ class InvalidXESFormatError(BPICAnalyzerError):
         )
 
 
-class EmptyEventLogError(BPICAnalyzerError):
+class EmptyEventLogError(ProcessMiningError):
     """Raised when a valid XES file contains zero event rows."""
 
     def __init__(self, user_message: str = "File XES tidak memiliki baris event.") -> None:
@@ -68,7 +55,7 @@ class EmptyEventLogError(BPICAnalyzerError):
         )
 
 
-class MissingRequiredColumnsError(BPICAnalyzerError):
+class MissingRequiredColumnsError(ProcessMiningError):
     """Raised when any required XES attribute is missing from the loaded event log."""
 
     def __init__(self, missing_columns: tuple[str, ...] | list[str]) -> None:
@@ -80,27 +67,12 @@ class MissingRequiredColumnsError(BPICAnalyzerError):
         )
 
 
-class MissingOptionalAttributeError(BPICAnalyzerError):
-    """Raised when an exercise requires an optional attribute absent in the dataset."""
-
-    def __init__(self, attribute_name: str, exercise_code: str) -> None:
-        self.attribute_name = attribute_name
-        self.exercise_code = exercise_code
-        super().__init__(
-            code="ERR_ANALYZER_MISSING_OPT_COL",
-            user_message=(
-                f"Exercise {exercise_code} tidak dapat dijalankan karena atribut "
-                f"'{attribute_name}' tidak tersedia di dataset ini."
-            ),
-        )
-
-
-class ExportPrerequisiteError(BPICAnalyzerError):
-    """Raised when CSV export is attempted before analysis results exist."""
+class ExportPrerequisiteError(ProcessMiningError):
+    """Raised when export prerequisites are not met."""
 
     def __init__(
         self,
-        user_message: str = "Jalankan analisis terlebih dahulu sebelum mengekspor hasil ke CSV.",
+        user_message: str = "Data atau hasil evaluasi belum tersedia untuk diekspor.",
     ) -> None:
         super().__init__(
             code="ERR_EXPORT_PREREQUISITE",
@@ -108,24 +80,21 @@ class ExportPrerequisiteError(BPICAnalyzerError):
         )
 
 
-class CSVExportIOError(BPICAnalyzerError):
-    """Raised when writing or atomically replacing a CSV output file fails."""
+class CSVExportIOError(ProcessMiningError):
+    """Raised when writing or atomically replacing an output file fails."""
 
     def __init__(self, output_path: str | Path, detail: str = "") -> None:
         super().__init__(
             code="ERR_EXPORT_IO_PERMISSION",
             user_message=(
-                f"Gagal menulis file CSV ke '{Path(output_path).name}'. "
+                f"Gagal menulis file ke '{Path(output_path).name}'. "
                 "Pastikan folder memiliki izin tulis dan file tidak sedang dibuka di aplikasi lain."
             ),
             detail=detail,
         )
 
 
-ProcessMiningError = BPICAnalyzerError
-
-
-class DiscoveryError(BPICAnalyzerError):
+class DiscoveryError(ProcessMiningError):
     """Raised when process discovery fails to produce a valid Petri net."""
 
     def __init__(self, user_message: str, detail: str = "") -> None:
@@ -136,7 +105,7 @@ class DiscoveryError(BPICAnalyzerError):
         )
 
 
-class PetriNetRenderError(BPICAnalyzerError):
+class PetriNetRenderError(ProcessMiningError):
     """Raised when Petri net visualization or image export fails."""
 
     def __init__(self, user_message: str, detail: str = "") -> None:
@@ -147,7 +116,7 @@ class PetriNetRenderError(BPICAnalyzerError):
         )
 
 
-class EvaluationError(BPICAnalyzerError):
+class EvaluationError(ProcessMiningError):
     """Raised when model evaluation cannot be executed due to invalid preconditions."""
 
     def __init__(self, user_message: str, detail: str = "") -> None:
@@ -174,6 +143,87 @@ class LogOverview:
     has_resource: bool
     warnings: tuple[str, ...] = ()
     unique_activities: int = 0
+    original_tz_label: str = "UTC"
+
+
+class DfgMetricMode(StrEnum):
+    """Display metric modes for the Disco-style Directly-Follows Graph."""
+
+    ABSOLUTE_FREQUENCY = "abs_freq"
+    CASE_FREQUENCY = "case_freq"
+    PERFORMANCE_MEAN = "perf_mean"
+    PERFORMANCE_MEDIAN = "perf_median"
+
+
+class DfgLayoutDirection(StrEnum):
+    """Graph layout orientation for the Directly-Follows Graph."""
+
+    TOP_BOTTOM = "TB"
+    LEFT_RIGHT = "LR"
+
+
+@dataclass(frozen=True)
+class DfgActivityStats:
+    """Aggregated frequency and endpoint statistics for a single DFG activity."""
+
+    activity: str
+    abs_count: int
+    case_count: int
+    case_coverage_pct: float
+    start_count: int = 0
+    end_count: int = 0
+
+
+@dataclass(frozen=True)
+class DfgEdgeStats:
+    """Aggregated frequency and transition duration statistics for a DFG edge."""
+
+    source: str
+    target: str
+    abs_count: int
+    case_count: int
+    mean_sec: float
+    median_sec: float
+
+
+@dataclass(frozen=True)
+class DfgModel:
+    """Pre-computed Directly-Follows Graph statistics for an imported dataset."""
+
+    dataset_filename: str
+    total_cases: int
+    total_events: int
+    activities: dict[str, DfgActivityStats]
+    edges: dict[tuple[str, str], DfgEdgeStats]
+    start_activities: dict[str, int]
+    end_activities: dict[str, int]
+
+
+@dataclass(frozen=True)
+class FilteredDfgView:
+    """Disco-style filtered DFG subgraph ready for visual rendering."""
+
+    activities_pct: int
+    paths_pct: int
+    metric_mode: DfgMetricMode
+    rankdir: DfgLayoutDirection
+    visible_activities: dict[str, DfgActivityStats]
+    visible_edges: dict[tuple[str, str], DfgEdgeStats]
+    visible_start_activities: dict[str, int]
+    visible_end_activities: dict[str, int]
+    total_activities_count: int
+    total_edges_count: int
+
+
+@dataclass(frozen=True)
+class DfgRenderResult:
+    """Rendered DFG visual payload (SVG and optional PNG bytes)."""
+
+    view: FilteredDfgView
+    svg_bytes: bytes
+    png_bytes: bytes | None
+    renderer_backend: str
+    render_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,28 +235,16 @@ class LoadedDataset:
     raw_df: pd.DataFrame
     case_summary_df: pd.DataFrame
     activity_freq_df: pd.DataFrame
-
-
-@dataclass
-class AnalysisResult:
-    """Uniform output contract for every Chapter 11 exercise analyzer."""
-
-    exercise_code: str
-    title: str
-    filter_rule: str
-    case_count: int
-    total_cases: int
-    mean_cycle_time_days: float | None
-    percentage: float | None
-    matched_cases_df: pd.DataFrame
-    evidence_event_indices: dict[str, list[int]] = field(default_factory=dict)
+    dfg_model: DfgModel | None = None
+    initial_dfg_render: DfgRenderResult | None = None
 
 
 class DiscoveryAlgorithm(StrEnum):
-    """Supported process discovery algorithms for Stage 2 (F09)."""
+    """Supported process discovery algorithms."""
 
     ALPHA_MINER = "alpha"
     INDUCTIVE_MINER = "inductive"
+    HEURISTICS_MINER = "heuristics"
 
 
 @dataclass(frozen=True)
@@ -215,6 +253,9 @@ class DiscoveryConfig:
 
     algorithm: DiscoveryAlgorithm
     noise_threshold: float = 0.0
+    dependency_threshold: float = 0.5
+    and_threshold: float = 0.65
+    loop_two_threshold: float = 0.5
     use_subset: bool = False
     subset_case_limit: int | None = None
 

@@ -101,6 +101,7 @@ def test_prepare_dataframe_consistent_between_algorithms(
     ("algo", "noise"),
     [
         (DiscoveryAlgorithm.ALPHA_MINER, 0.0),
+        (DiscoveryAlgorithm.HEURISTICS_MINER, 0.0),
         (DiscoveryAlgorithm.INDUCTIVE_MINER, 0.0),
     ],
 )
@@ -110,7 +111,7 @@ def test_discovery_alpha_and_inductive_happy_path(
     algo: DiscoveryAlgorithm,
     noise: float,
 ) -> None:
-    """F09 & F10: Alpha Miner and Inductive Miner discover valid Petri nets and render SVG."""
+    """F09 & F10: Alpha, Heuristics, and Inductive Miner discover Petri nets and render SVG."""
     cfg = DiscoveryConfig(algorithm=algo, noise_threshold=noise)
     res = run_process_discovery(simple_process_dataset, cfg, render=True)
 
@@ -260,3 +261,29 @@ def test_subprocess_soundness_timeout_returns_na() -> None:
     assert snd.status == SoundnessStatus.NA
     assert snd.raw_is_sound is None
     assert snd.error_reason is not None and "batas waktu" in snd.error_reason
+
+
+def test_heuristics_miner_default_vs_custom_parameters_label(
+    simple_process_dataset: LoadedDataset,
+) -> None:
+    """Verify Heuristics Miner reports default vs custom PM4Py parameters explicitly."""
+    res_def = run_process_discovery(
+        simple_process_dataset,
+        DiscoveryConfig(algorithm=DiscoveryAlgorithm.HEURISTICS_MINER),
+        render=False,
+    )
+    assert res_def.algorithm_label == "Heuristics Miner"
+    assert "Default PM4Py" in res_def.parameters_label
+
+    res_custom = run_process_discovery(
+        simple_process_dataset,
+        DiscoveryConfig(
+            algorithm=DiscoveryAlgorithm.HEURISTICS_MINER,
+            dependency_threshold=0.8,
+            and_threshold=0.75,
+            loop_two_threshold=0.4,
+        ),
+        render=False,
+    )
+    assert "Custom (non-default)" in res_custom.parameters_label
+    assert "0.80" in res_custom.parameters_label

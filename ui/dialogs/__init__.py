@@ -1,4 +1,4 @@
-"""Dialogs module for BPIC17 Analyzer."""
+"""Dialogs module for Process Mining Studio."""
 
 from ui.dialogs.filter_dialog import AddFilterDialog
 

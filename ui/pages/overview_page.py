@@ -12,12 +12,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QSplitter,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from core.models import LoadedDataset
 from ui.table_models import PandasTableModel
+from ui.widgets.dfg_panel import DfgPanelWidget
 
 
 def _create_metric_card(title: str, value: str, subtext: str = "") -> QFrame:
@@ -61,7 +63,7 @@ def _create_metric_card(title: str, value: str, subtext: str = "") -> QFrame:
 class OverviewPage(QWidget):
     """Page 1: Event Log Overview and summary statistics."""
 
-    request_case_drilldown = Signal(str, str, object)  # (case_id, exercise_code, highlight_indices)
+    request_case_drilldown = Signal(str, str, object)  # (case_id, context_label, highlight_indices)
 
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
@@ -73,7 +75,7 @@ class OverviewPage(QWidget):
         main_layout.setSpacing(14)
 
         # Header Title
-        header_lbl = QLabel("Event Log Overview & Status Log")
+        header_lbl = QLabel("Event Log Overview & Process Map (DFG)")
         header_lbl.setStyleSheet("font-size: 18px; font-weight: 600; color: #0F172A;")
         main_layout.addWidget(header_lbl)
 
@@ -100,11 +102,11 @@ class OverviewPage(QWidget):
         self.schema_card = QFrame()
         self.schema_card.setStyleSheet(
             "QFrame { background-color: #FFFFFF; border: 1px solid #E2E8F0; "
-            "border-radius: 6px; padding: 6px; }"
+            "border-radius: 6px; padding: 4px; }"
         )
         schema_layout = QVBoxLayout(self.schema_card)
-        schema_layout.setContentsMargins(10, 8, 10, 8)
-        schema_layout.setSpacing(4)
+        schema_layout.setContentsMargins(10, 6, 10, 6)
+        schema_layout.setSpacing(3)
 
         self.lbl_key_mapping = QLabel(
             "Pemetaan Atribut Kunci: Case ID = - | Activity = - | Timestamp = -"
@@ -130,6 +132,17 @@ class OverviewPage(QWidget):
         schema_layout.addWidget(self.lbl_warnings)
 
         main_layout.addWidget(self.schema_card)
+
+        # Main Tabs: Tab 0 = Disco-style DFG Process Map (default) | Tab 1 = Activity & Case Tables
+        self.overview_tabs = QTabWidget()
+
+        self.dfg_panel = DfgPanelWidget(self)
+        self.overview_tabs.addTab(self.dfg_panel, "Process Map (DFG)")
+
+        tables_tab = QWidget()
+        tables_layout = QVBoxLayout(tables_tab)
+        tables_layout.setContentsMargins(8, 8, 8, 8)
+        tables_layout.setSpacing(0)
 
         # Split View (40% Left: Activity Freq / 60% Right: Case Summary)
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -196,7 +209,10 @@ class OverviewPage(QWidget):
         splitter.addWidget(right_widget)
 
         splitter.setSizes([450, 750])
-        main_layout.addWidget(splitter, stretch=1)
+        tables_layout.addWidget(splitter, stretch=1)
+        self.overview_tabs.addTab(tables_tab, "Statistik Aktivitas & Daftar Kasus")
+
+        main_layout.addWidget(self.overview_tabs, stretch=1)
 
     def load_dataset(self, dataset: LoadedDataset) -> None:
         """Populate overview metric cards and tables from loaded dataset."""
@@ -259,27 +275,31 @@ class OverviewPage(QWidget):
             self.lbl_detected_attrs.setText("Atribut Terdeteksi: -")
 
         if ov.warnings:
-            self.lbl_warnings.setText("Catatan Kompatibilitas Atribut: " + " | ".join(ov.warnings))
+            self.lbl_warnings.setText("Catatan Dataset: " + " | ".join(ov.warnings))
             self.lbl_warnings.setVisible(True)
         else:
             self.lbl_warnings.clear()
             self.lbl_warnings.setVisible(False)
 
-        # Update tables
+        # Update tables & immediately generate/display Disco-style DFG
         self.activity_table_model.set_dataframe(dataset.activity_freq_df)
         self.case_summary_table_model.set_dataframe(dataset.case_summary_df)
         self.activity_table_view.resizeColumnsToContents()
         self.case_summary_table_view_resize()
+
+        self.dfg_panel.set_dataset(dataset)
+        self.overview_tabs.setCurrentIndex(0)
 
     def case_summary_table_view_resize(self) -> None:
         """Auto-size visible case summary columns once populated."""
         self.case_table_view.resizeColumnsToContents()
 
     def clear(self) -> None:
-        """Clear all overview tables and reset KPI cards to zero/empty state."""
+        """Clear all overview tables, DFG, and reset KPI cards to zero/empty state."""
         self.activity_table_model.set_dataframe(self.activity_table_model._df.iloc[0:0])
         self.case_summary_table_model.set_dataframe(self.case_summary_table_model._df.iloc[0:0])
         self.search_input.clear()
+        self.dfg_panel.clear()
 
         val_cases = self.card_cases.findChild(QLabel, "metric_value")
         if val_cases:

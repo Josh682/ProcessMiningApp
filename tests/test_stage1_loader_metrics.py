@@ -14,9 +14,9 @@ from core.metrics import (
     build_loaded_dataset,
     compute_activity_frequency,
     compute_case_summary,
+    extract_case_trace,
 )
 from core.models import (
-    EXERCISE_CODES,
     EmptyEventLogError,
     InvalidXESFormatError,
     MissingRequiredColumnsError,
@@ -76,20 +76,6 @@ def test_core_has_zero_pyside6_imports() -> None:
     for py_file in core_dir.glob("*.py"):
         text = py_file.read_text(encoding="utf-8")
         assert "PySide6" not in text, f"Forbidden PySide6 import found in {py_file.name}"
-
-
-def test_exercise_codes_canonical() -> None:
-    """Verify EXERCISE_CODES contains all 8 required Chapter 11 exercises."""
-    assert EXERCISE_CODES == (
-        "11.7 A",
-        "11.7 B",
-        "11.7 C",
-        "11.7 D",
-        "11.7 E",
-        "11.15",
-        "11.18",
-        "11.22",
-    )
 
 
 @pytest.mark.parametrize("compressed", [False, True])
@@ -208,7 +194,7 @@ def test_ec_01_4_missing_optional_attributes_graceful_degradation(tmp_path: Path
 
     assert dataset.overview.has_lifecycle is False
     assert dataset.overview.has_resource is False
-    assert len(dataset.overview.warnings) == 2
+    assert dataset.overview.warnings == ()
     assert "lifecycle:transition" in dataset.raw_df.columns
     assert "org:resource" in dataset.raw_df.columns
     assert dataset.raw_df["lifecycle:transition"].isna().all()
@@ -331,4 +317,29 @@ def test_compute_case_summary_and_activity_freq_empty_df() -> None:
         "event_count",
         "case_count",
         "case_coverage_pct",
+    ]
+
+
+def test_extract_case_trace_sorted_and_highlighted(tmp_path: Path) -> None:
+    """General trace extractor preserves deterministic order and highlights given indices."""
+    xes_path = _write_xes(tmp_path / "trace_extract.xes", _sample_traces_xml())
+    dataset = build_loaded_dataset(xes_path)
+
+    trace_df = extract_case_trace(dataset, "Case_A", highlight_indices={1})
+    assert list(trace_df["concept:name"]) == ["A_Create Application", "O_Accepted"]
+    assert list(trace_df["step_no"]) == [1, 2]
+    assert list(trace_df["evidence_badge"]) == ["", "[EVIDENCE]"]
+    assert list(trace_df["is_evidence"]) == [False, True]
+
+    missing_df = extract_case_trace(dataset, "Unknown_Case")
+    assert missing_df.empty
+    assert list(missing_df.columns) == [
+        "step_no",
+        "_orig_idx",
+        "time:timestamp",
+        "concept:name",
+        "lifecycle:transition",
+        "org:resource",
+        "is_evidence",
+        "evidence_badge",
     ]
