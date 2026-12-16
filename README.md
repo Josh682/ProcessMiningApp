@@ -1,181 +1,185 @@
-# Process Mining Studio (Tahap 1 & Tahap 2 · PM4Py)
+# Process Mining Studio
 
-Aplikasi desktop *general-purpose* berbasis Python, **PM4Py**, Pandas, dan PySide6 untuk analitik event log XES, **Process Discovery** (*Alpha Miner* & *Inductive Miner*), visualisasi interaktif **Petri Net**, pemeriksaan **Correctness (Soundness)**, serta evaluasi **4 Dimensi Kualitas Model** (*Fitness, Precision, Generalization, Simplicity*).
-
-Aplikasi ini melanjutkan dan menggeneralisasi aplikasi **Tahap 1 (BPIC17 Event Log Analyzer)** sehingga seluruh fitur analitik Bab 11 (`11.7 A–E`, `11.15`, `11.18`, `11.22`), **Case Explorer**, dan **Filter Builder (Disco)** tetap berfungsi penuh sekaligus mendukung berkas event log XES umum seperti **Sepsis Cases — Event Log (Exercise 11.10)**.
+**Process Mining Studio** adalah aplikasi desktop *general-purpose* berbasis Python, **PM4Py**, Pandas, NumPy, Graphviz, dan **PySide6** untuk analisis *event log* berformat XES (`.xes` dan `.xes.gz`). Aplikasi ini dirancang untuk eksplorasi proses interaktif—mulai dari pemetaan **Directly-Follows Graph (DFG)** ala Fluxicon Disco, penyaringan sublog bertumpuk, inspeksi jejak kasus (*trace*), hingga **Process Discovery** (*Alpha Miner*, *Heuristics Miner*, dan *Inductive Miner*), verifikasi **Soundness**, evaluasi **4 Dimensi Kualitas Model**, dan **Perbandingan 3 Algoritma**.
 
 ---
 
-## 1. Fitur Utama & Keunggulan
+## Gambaran Umum & Kemampuan Utama
 
-* **General-Purpose XES Support (F08):** Mendukung berkas `.xes` maupun `.xes.gz` umum (seperti *BPIC17* dan *Sepsis Cases*) dengan tampilan ringkasan log, jumlah aktivitas unik, pemetaan atribut kunci (`case:concept:name`, `concept:name`, `time:timestamp`), atribut terdeteksi, serta peringatan kompatibilitas.
-* **Process Discovery Terintegrasi (F09):** Menjalankan **Alpha Miner (Default)** dan **Inductive Miner (Baseline `noise_threshold = 0.0`)** melalui PM4Py dari GUI pada event log dan urutan event yang identik, lengkap dengan pencatatan versi PM4Py, parameter, scope kasus/event, dan waktu discovery murni.
-* **Visualisasi Petri Net Interaktif (F10):** Menampilkan place, transition (termasuk *silent transition* $\tau$), arc, dan *initial/final marking* dengan kontrol **Zoom In/Out, Fit, Reset 100%, Pan**, serta ekspor atomik **PNG** dan **SVG** (menggunakan PM4Py + Graphviz `dot`, dilengkapi *Built-in SVG Fallback* bila `dot` belum terpasang).
-* **Correctness · Soundness (F11):** Memanggil `pm4py.check_soundness(net, im, fm)`, mengekstrak pasangan tuple `(bool, diagnostics)` secara akurat menjadi status `Sound`, `Not Sound`, atau `N/A`, serta melindungi GUI dengan *timeout guard* subprocess.
-* **4 Dimensi Kualitas Model (F12):** Menghitung **Fitness** (`fitness_token_based_replay` $\rightarrow$ `log_fitness`), **Precision** (`precision_token_based_replay`), **Generalization** (`generalization_tbr`), dan **Simplicity** (`simplicity_petri_net`) dengan parameter default PM4Py. Kegagalan per metrik diisolasi sebagai `N/A` beserta penyebabnya—tidak pernah diganti nilai `0` dan hasil model sebelumnya selalu dibersihkan.
-* **Fitur Tahap 1 Terjaga:** *Exercise 11.7 A–E, 11.15, 11.18, 11.22*, *Case Explorer* dengan sorotan `[EVIDENCE]`, *Filter Builder ala Disco* (dinamis untuk semua atribut log), *Reset / Re-run All*, ekspor CSV atomik, dan CLI verification.
-* **Zero Hard-Coding & Strict Two-Layer Architecture:** `core/` murni Python (nol import `PySide6`); `ui/` menggunakan PySide6 dengan `QThread` background workers agar antarmuka tetap responsif.
+* **Mendukung Event Log XES Umum:** Dapat membuka berkas `.xes` maupun `.xes.gz` dari berbagai domain proses. Saat impor, aplikasi memvalidasi kolom wajib (`case:concept:name`, `concept:name`, `time:timestamp`), mendeteksi atribut opsional (`org:resource`, `lifecycle:transition`, serta atribut kasus/event kustom lainnya), menyimpan informasi zona waktu asli *event log*, dan menjaga urutan kronologis *event* secara deterministik.
+* **Proses Latar Belakang Responsif:** Impor dataset, pembuatan DFG awal, *process discovery*, dan evaluasi kualitas dijalankan di *background thread* sehingga antarmuka tetap responsif serta dilengkapi bilah status dan progres.
+* **Tema Terang Kontras Tinggi:** Antarmuka menggunakan tampilan terang berkontras tinggi yang konsisten di macOS, Windows, dan Linux, sehingga tabel, grafik, dan kontrol tetap terbaca meskipun sistem operasi menggunakan *dark mode*.
+* **Diagnostik Lingkungan (About):** Tombol **About** di bilah atas menampilkan informasi versi Python, PM4Py, Pandas, NumPy, PySide6, serta status deteksi Graphviz (`dot`) beserta tombol untuk menyalin informasi lingkungan.
 
 ---
 
-## 2. Persyaratan Sistem & Instalasi
+## Penjelasan Fitur & Halaman Aplikasi
 
-### Persyaratan
-* Python 3.10, 3.11, atau 3.12 (64-bit)
-* RAM minimum: 4 GB (disarankan 8 GB untuk memuat dataset besar seperti BPIC17)
-* Sistem Operasi: macOS, Linux, atau Windows
-* *(Disarankan)* Binary sistem **Graphviz** (`dot`) agar PM4Py merender diagram Petri net secara penuh (tersedia fallback SVG bawaan jika `dot` tidak terpasang)
+Setelah mengimpor berkas melalui tombol **Import XES** di header atas, seluruh menu di sidebar kiri dapat digunakan untuk mengeksplorasi dan memodelkan *event log* aktif.
 
-### Langkah Instalasi
+### 1. Overview & Status Log
 
-1. **Clone atau buka repositori:**
-   ```bash
-   cd /path/to/bpic17-analyzer
-   ```
+Halaman pertama menyajikan ringkasan statistik menyeluruh dan peta proses visual otomatis begitu dataset selesai dimuat:
 
-2. **Buat dan aktifkan virtual environment:**
-   * Di macOS / Linux:
-     ```bash
-     python3 -m venv .venv
-     source .venv/bin/activate
-     ```
-   * Di Windows (Command Prompt / PowerShell):
-     ```cmd
-     python -m venv .venv
-     .venv\Scripts\activate
-     ```
+* **6 Kartu Metrik Ringkasan:** Menampilkan *Total cases*, *Total events*, *Unique activities*, *Time range* (UTC), *Mean cycle time*, serta status ketersediaan atribut (`lifecycle:transition` dan `org:resource`).
+* **Kartu Skema & Pemetaan Atribut:** Menampilkan pemetaan atribut kunci (`Case ID`, `Activity`, `Timestamp`) beserta seluruh atribut yang terdeteksi di dalam *event log*.
+* **Tab Process Map (DFG):**
+  * Secara otomatis membangun **Directly-Follows Graph (DFG)** bergaya Fluxicon Disco.
+  * **4 Mode Metrik Peta:**
+    1. *Frekuensi Absolut (Events)* — jumlah kemunculan aktivitas dan transisi antaraktivitas.
+    2. *Frekuensi Kasus (Cases)* — jumlah kasus unik yang melewati aktivitas/jalur.
+    3. *Performa · Rata-rata Durasi* — rata-rata waktu tunggu/transisi antaraktivitas.
+    4. *Performa · Median Durasi* — nilai tengah waktu transisi antaraktivitas.
+  * **Kontrol Detail (Sliders & Presets):** Slider **Activities (0–100%)** dan **Paths (0–100%)** untuk menyederhanakan atau menampilkan detail proses, dilengkapi tombol preset **Utama (0%)**, **Detail (30%)**, dan **Semua (100%)**.
+  * **Arah & Visual Peta:** Pilihan orientasi **Atas → Bawah** atau **Kiri → Kanan**, penanda awal kasus (`▶`) dan akhir kasus (`■`) dengan garis putus-putus, ketebalan dan skala warna simpul/panah sesuai frekuensi atau durasi, serta kotak **Ringkasan DFG**.
+  * **Kanvas Interaktif & Ekspor:** Mendukung *drag* untuk menggeser, *scroll* / *trackpad pinch* untuk zoom, tombol **Zoom In / Zoom Out / Reset 100% / Fit**, serta ekspor diagram ke **SVG** maupun **PNG**.
+* **Tab Statistik Aktivitas & Daftar Kasus:**
+  * Menampilkan tabel distribusi frekuensi aktivitas (terurut menurun) dan tabel ringkasan per kasus.
+  * Dilengkapi kolom pencarian `Case ID` dan fitur *double-click* pada baris kasus untuk langsung membuka jejak lengkapnya di **Case Explorer**.
 
-3. **Install dependensi:**
-   ```bash
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
+### 2. Process Discovery
+
+Halaman untuk membangun model proses dalam bentuk **Petri Net** dan mengevaluasi kualitas model tunggal secara mendalam:
+
+* **3 Algoritma Process Discovery (PM4Py):**
+  1. **Alpha Miner** (konfigurasi standar PM4Py).
+  2. **Inductive Miner** (dengan pengaturan *Noise Threshold*, default PM4Py `0.00`).
+  3. **Heuristics Miner** (dengan pengaturan *Dependency Threshold* default `0.50`, *AND Threshold* default `0.65`, *Loop-2 Threshold* default `0.50`, serta tombol **Reset Default PM4Py**).
+* **Indikator Parameter & Opsi Subset Case:** Menampilkan status apakah parameter yang dipakai merupakan default PM4Py atau kustom. Tersedia pula opsi **Subset Case** deterministik jika ingin menguji sebagian kasus dengan cakupan yang identik antaralgoritma.
+* **Eksekusi Tunggal & Batch:**
+  * **Run Discovery** untuk menjalankan algoritma yang sedang dipilih.
+  * **Run All 3 Miners** untuk menjalankan Alpha, Heuristics, dan Inductive Miner secara berurutan pada konfigurasi log yang sama.
+  * **Evaluate Soundness & Quality** untuk mengevaluasi model aktif, atau **Evaluate All Models** untuk mengevaluasi seluruh model yang telah ditemukan.
+  * **Export Report JSON** untuk menyimpan metadata *discovery*, ringkasan struktur Petri net, hasil *soundness*, dan seluruh metrik evaluasi ke file `.json`.
+* **Visualisasi Petri Net Interaktif:** Menampilkan *places*, *transitions*, *silent transitions* ($\tau$), *arcs*, *initial marking* (IM), dan *final marking* (FM), lengkap dengan kontrol zoom/pan/fit serta ekspor **SVG / PNG** (menggunakan Graphviz `dot`, atau *renderer SVG fallback* bawaan jika `dot` tidak tersedia).
+* **Evaluasi Correctness (Soundness) & 4 Dimensi Kualitas:**
+  * **Soundness:** Menggunakan `pm4py.check_soundness(net, im, fm)` di dalam *subprocess* terisolasi dengan batas waktu yang dapat diatur (**Timeout**), menghasilkan status `Sound`, `Not Sound`, atau `N/A` beserta rincian diagnostik (*dead tasks*, *uncovered places*, dan pesan diagnostik).
+  * **4 Metrik Kualitas PM4Py:**
+    * **Fitness** (`fitness_token_based_replay` → `log_fitness`)
+    * **Precision** (`precision_token_based_replay`)
+    * **Generalization** (`generalization_tbr`)
+    * **Simplicity** (`simplicity_petri_net`)
+  * Apabila salah satu metrik gagal atau melewati batas waktu, aplikasi menampilkan `N/A` beserta penyebabnya (tidak diganti dengan `0`).
+
+### 3. Perbandingan 3 Algoritma
+
+Halaman khusus untuk membandingkan model hasil **Alpha Miner**, **Heuristics Miner**, dan **Inductive Miner** secara berdampingan:
+
+* **Tabel Perbandingan Menyeluruh:** Membandingkan *Parameter*, *Places*, *Total Transitions*, *Visible Transitions*, *Silent Transitions ($\tau$)*, *Arcs*, *Initial Marking (IM)*, *Final Marking (FM)*, *Waktu Discovery*, *Soundness*, *Fitness*, *Precision*, *Generalization*, dan *Simplicity*.
+* **Banner Konsistensi Scope:** Memastikan dan memberi tahu apakah ketiga model dievaluasi pada dataset dan cakupan kasus/event yang sama.
+* **Navigasi & Aksi Cepat:** Tombol untuk langsung membuka visualisasi Petri net masing-masing algoritma di halaman **Process Discovery**, tombol **Evaluate All Models**, panel keterangan status *Soundness* & metrik `N/A`, serta **Export Tabel CSV**.
+
+### 4. Case Explorer
+
+Halaman untuk mengaudit jejak peristiwa (*trace*) suatu kasus secara kronologis dari awal hingga akhir:
+
+* Menampilkan tabel urutan *event* lengkap (`Step #`, `XES Row Index`, `Timestamp (UTC)`, `Activity`, `Lifecycle`, `Resource`, `Badge`) beserta ringkasan total *event*, durasi kasus (*cycle time*), waktu mulai, dan waktu selesai.
+* Mendukung pencarian manual berdasarkan `Case ID` maupun penelusuran otomatis dari halaman **Overview** dan **Filter Builder**.
+* Jika berasal dari penelusuran yang menandai *event* tertentu, baris terkait diberi sorotan kuning dan badge `[EVIDENCE]`, lengkap dengan tombol **Hapus Sorotan**.
+
+### 5. Filter Builder (Disco)
+
+Halaman penyaringan sublog bertumpuk (*Filter Stack*) bergaya Fluxicon Disco untuk mengeksplorasi segmen data tertentu dan mengekspornya kembali:
+
+* **Manajemen Filter Stack:** Tambah filter secara berjenjang (`+ Tambah Filter Baru`), aktif/nonaktifkan filter per kartu, hapus filter tertentu, atau **Reset Semua**, disertai ringkasan retensi kasus dan *event* pada setiap langkah filter.
+* **6 Tipe Filter (masing-masing mendukung mode *Keep* atau *Drop*):**
+  1. **Attribute:** Menyaring berdasarkan nilai atribut (`concept:name`, `org:resource`, `lifecycle:transition`, serta atribut kustom kasus/event lain) pada cakupan **Case-Level** maupun **Event-Level**, dengan 3 metode pencocokan: *Pilih Nilai Spesifik (Checklist)*, *Awalan Teks (Prefix)*, dan *Rentang Angka (Min–Max Inklusif)*.
+  2. **Endpoints:** Menyaring kasus berdasarkan aktivitas awal dan/atau aktivitas akhir kasus.
+  3. **Performance:** Menyaring kasus berdasarkan rentang durasi (*cycle time* dalam hari), dengan opsi tanpa batas maksimum.
+  4. **Follower:** Menyaring kasus berdasarkan relasi urutan dua aktivitas (*Eventually Follows* atau *Directly Follows*).
+  5. **Timeframe:** Menyaring berdasarkan jendela waktu kejadian (*Active in timeframe*, *Started in timeframe*, atau *Completed in timeframe*), dengan pilihan basis **Zona Waktu Asli Event Log** maupun **UTC (+00:00)**.
+  6. **Variant:** Menyaring berdasarkan **Top N Process Variant** (frekuensi tertinggi) atau memilih **Process Variant Tertentu (Checklist)**.
+* **6 KPI Real-Time & 4 Tab Tinjauan Sublog:**
+  * Menampilkan *Cases Lolos*, *Events*, *Aktivitas Unik*, *Process Variants*, *Retensi Data*, dan *Rata-rata Durasi*.
+  * Tersedia 4 tab hasil: **Data Kasus (Summary)**, **Data Event Log**, **Aktivitas & Perubahan** (termasuk informasi aktivitas yang tereliminasi oleh filter), serta **Process Variants**.
+* **Ekspor & Penelusuran:** Mendukung pencarian `Case ID`, tombol **Lihat di Case Explorer**, **Export Kasus CSV**, serta **Export Sublog XES** untuk menyimpan hasil filter menjadi berkas `.xes` atau `.xes.gz` baru.
 
 ---
 
-## 3. Cara Menjalankan Aplikasi Desktop (GUI)
+## Persyaratan Sistem
 
-Jalankan perintah berikut dari terminal:
+* **Python:** Versi **3.10**, **3.11**, atau **3.12** (64-bit; direkomendasikan **Python 3.12**).
+* **Sistem Operasi:** macOS, Windows, atau Linux (64-bit).
+* **RAM:** Minimal **4 GB** (disarankan **8 GB** atau lebih untuk *event log* XES berukuran besar).
+* **Graphviz (`dot`) — Opsional tetapi Disarankan:**
+  * Digunakan oleh PM4Py dan renderer DFG untuk tata letak diagram Petri Net dan Process Map yang optimal.
+  * Jika Graphviz tidak terpasang, aplikasi tetap berjalan normal menggunakan *renderer SVG fallback* bawaan.
+
+---
+
+## Cara Instalasi
+
+### Langkah 1: Pasang Graphviz (Disarankan)
+
+Pilih perintah sesuai sistem operasi Anda agar executable `dot` tersedia di `PATH`:
+
+* **macOS (Homebrew):**
+  ```bash
+  brew install graphviz
+  ```
+* **Ubuntu / Debian:**
+  ```bash
+  sudo apt-get update && sudo apt-get install -y graphviz
+  ```
+* **Windows:**
+  * Menggunakan `winget`:
+    ```cmd
+    winget install Graphviz.Graphviz
+    ```
+  * Atau unduh installer resmi dari [graphviz.org/download](https://graphviz.org/download/) dan pastikan opsi **"Add Graphviz to the system PATH"** dicentang saat instalasi.
+
+Verifikasi Graphviz terpasang (opsional):
+```bash
+dot -V
+```
+
+### Langkah 2: Unduh Repositori
+
+Clone repositori ini lalu masuk ke direktori proyek:
+
+```bash
+git clone https://github.com/Josh682/ProcessMiningApp.git
+cd ProcessMiningApp
+```
+
+### Langkah 3: Buat dan Aktifkan Virtual Environment
+
+* **macOS / Linux:**
+  ```bash
+  python3 -m venv .venv
+  source .venv/bin/activate
+  ```
+* **Windows (Command Prompt):**
+  ```cmd
+  python -m venv .venv
+  .venv\Scripts\activate.bat
+  ```
+* **Windows (PowerShell):**
+  ```powershell
+  python -m venv .venv
+  .venv\Scripts\Activate.ps1
+  ```
+
+### Langkah 4: Instal Dependensi Python
+
+Perbarui `pip` lalu instal seluruh paket yang dibutuhkan (`pm4py`, `pandas`, `numpy`, `PySide6`, `graphviz`, dan dependensi pendukungnya) dari `requirements.txt`:
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+---
+
+## Cara Menjalankan Aplikasi
+
+Pastikan *virtual environment* `.venv` masih aktif, lalu jalankan:
 
 ```bash
 python main.py
 ```
 
-### Panduan Alur Kerja GUI (Tahap 1 & Tahap 2):
-1. **Import XES (F08):** Klik **Import XES** dan pilih berkas `.xes` / `.xes.gz` (misalnya `Sepsis Cases - Event Log.xes.gz` atau `BPI Challenge 2017.xes.gz`).
-2. **Overview & Status Log:** Tinjau jumlah case, event, aktivitas unik, rentang waktu UTC, pemetaan atribut kunci (`case:concept:name`, `concept:name`, `time:timestamp`), atribut terdeteksi, serta distribusi aktivitas dan tabel kasus.
-3. **Process Discovery & Quality (F09–F12):** Buka tab **(2) Discovery & Quality**:
-   * Pilih **Alpha Miner (Default)** atau **Inductive Miner (`noise_threshold = 0.00`)**.
-   * Klik **Run Discovery** untuk menghasilkan Petri net dan menampilkannya dengan kontrol Zoom/Fit serta **Export PNG / SVG**.
-   * Klik **Evaluate Soundness & Quality** untuk menjalankan `pm4py.check_soundness` dan keempat metrik kualitas PM4Py (Fitness, Precision, Generalization, Simplicity).
-   * Gunakan **Export Report JSON** bila perlu menyimpan konfigurasi eksperimen dan hasil metrik.
-4. **Fitur Tahap 1 (BPIC17 & Eksplorasi Umum):** Gunakan **(3) Case Explorer**, **(4) Filter Builder (Disco)**, atau tombol **Run Analysis** untuk meninjau Exercise `11.7 A–E`, `11.15`, `11.18`, `11.22`, dan **Export Summary CSV**.
-
----
-
-## 4. Cara Menjalankan CLI Verification Tool (Disco Benchmark)
-
-Untuk keperluan verifikasi cepat, benchmarking headless, atau pencocokan hasil terhadap *Fluxicon Disco*, gunakan utilitas CLI `main_cli.py`:
-
-```bash
-# Menjalankan verifikasi analitis lengkap terhadap file XES
-python main_cli.py /path/to/BPI_Challenge_2017.xes.gz
-
-# Menampilkan 10 sampel Case ID per soal untuk dicocokkan di Disco
-python main_cli.py /path/to/BPI_Challenge_2017.xes.gz --samples 10
-
-# Mengeksekusi analisis sekaligus mengekspor seluruh CSV ke folder output
-python main_cli.py /path/to/BPI_Challenge_2017.xes.gz --export-dir ./exports
-
-# Melihat opsi bantuan CLI
-python main_cli.py --help
-```
-
-Output CLI mencakup:
-* Log Overview & Frekuensi Aktivitas Teratas.
-* Tabel Ringkasan Jawaban 8 Soal Bab 11 (Matched Cases, Denominator, Persentase, Mean Cycle Time).
-* Sampel Case ID per soal (lengkap dengan metrik durasi dan event) untuk verifikasi silang cepat pada filter *Fluxicon Disco*.
-
----
-
-## 5. Menjalankan Pengujian Otomatis & Verifikasi Mutu
-
-Proyek ini menerapkan standar mutu ketat dengan 100% test passing dan static analysis tanpa celah:
-
-```bash
-# 1. Menjalankan seluruh unit & integration test (58 test)
-pytest -v
-
-# 2. Pemeriksaan tipe data statis ketat (Strict Mypy)
-python -m mypy core ui tests
-
-# 3. Pemeriksaan standar kode dan linter (Ruff)
-python -m ruff check core ui tests
-```
-
----
-
-## 6. Struktur Direktori Proyek
-
-```text
-Datmin/
-├── README.md                           # Dokumentasi teknis & panduan penggunaan
-├── requirements.txt                    # Daftar dependensi Python (pm4py, PySide6, graphviz, dll.)
-├── pyproject.toml                      # Konfigurasi pytest, ruff, dan mypy
-├── main.py                             # Entry point aplikasi GUI desktop (PySide6)
-├── main_cli.py                         # Utilitas CLI headless untuk verifikasi Tahap 1
-├── core/                               # Pure Domain Engine (Zero PySide6 imports!)
-│   ├── __init__.py
-│   ├── models.py                       # Kontrak data Tahap 1 & Tahap 2 + taksonomi error
-│   ├── loader.py                       # F01: Pembacaan XES/XES.GZ via PM4Py & _orig_idx
-│   ├── metrics.py                      # F02/F08: CaseSummary, ActivityFreq, LogOverview
-│   ├── analyzers.py                    # F03–F06: Kalkulasi Bab 11 (11.7, 11.15, 11.18, 11.22)
-│   ├── filters.py                      # Mesin filter bertumpuk ala Fluxicon Disco
-│   ├── discovery.py                    # F09: Process Discovery (Alpha & Inductive Miner)
-│   ├── petri_net_renderer.py           # F10: Renderer SVG/PNG (PM4Py Graphviz + Fallback)
-│   ├── evaluator.py                    # F11–F12: Soundness & 4 Dimensi Kualitas PM4Py
-│   ├── _soundness_subprocess.py        # Subprocess isolasi untuk timeout check_soundness
-│   └── exporter.py                     # Ekspor atomik CSV & Discovery JSON Report
-├── ui/                                 # Lapisan Antarmuka & Konkurensi PySide6
-│   ├── __init__.py
-│   ├── main_window.py                  # MainWindow, Sidebar, State Machine, About
-│   ├── workers.py                      # QThread workers (Import, Analysis, Discovery, Eval)
-│   ├── table_models.py                 # PandasTableModel virtualized
-│   ├── theme.py                        # High-contrast light theme
-│   ├── dialogs/
-│   │   └── filter_dialog.py            # Dialog konfigurasi 5 jenis filter Disco
-│   ├── widgets/
-│   │   └── petri_net_viewer.py         # F10: Canvas zoom/pan/fit & export PNG/SVG
-│   └── pages/
-│       ├── overview_page.py            # F08: Status log, atribut kunci & tabel eksplorasi
-│       ├── discovery_page.py           # F09–F12: Panel discovery, Petri net & evaluasi
-│       ├── case_explorer_page.py       # Audit kronologis kasus & sorotan [EVIDENCE]
-│       ├── filter_page.py              # Filter Builder interaktif
-│       ├── ex11_7_page.py              # Tahap 1: Exercise 11.7 (A–E)
-│       ├── ex11_15_18_page.py          # Tahap 1: Exercise 11.15 & 11.18
-│       └── ex11_22_page.py             # Tahap 1: Exercise 11.22
-├── docs/
-│   └── REVISI_TAHAP_1.md               # Catatan revisi Tahap 1 & generalisasi
-└── tests/                              # Suite Pengujian Otomatis
-    ├── conftest.py
-    ├── test_stage1_loader_metrics.py
-    ├── test_analyzers.py
-    ├── test_filters.py
-    ├── test_stage3_ui.py
-    ├── test_stage4_exporter.py
-    ├── test_stage5_cli.py
-    ├── test_theme.py
-    ├── test_discovery_and_eval.py      # Uji F09–F12 domain logic & soundness
-    └── test_discovery_ui.py            # Uji F08–F12 GUI, zoom/export & anti-stale state
-```
-
----
-
-## 7. Prinsip Invarian Sistem (*System Invariants*)
-
-1. **Zero Hard-Coding:** Angka jawaban tidak pernah di-*hardcode*; seluruh hasil dihitung murni dari dataset aktif di RAM.
-2. **Determinisme Urutan (`_orig_idx`):** Urutan *event* dalam satu *trace* diurutkan menggunakan *stable sort* (`mergesort`) berdasarkan `(time:timestamp, _orig_idx)` untuk menjamin hasil 100% konsisten lintas-platform.
-3. **Integritas Cycle Time:** Durasi kasus (`cycle_time_days`) selalu dihitung dari selisih *timestamp* akhir dan awal pada ***trace* utuh** sebelum filter soal diterapkan.
-4. **Semantik Non-Eksklusif (11.7):** Kategori 11.7 C (`contains` `O_Accepted`) dan 11.7 D (`contains` `O_Refused`) dievaluasi secara independen (satu kasus dapat masuk keduanya).
-5. **Semantik Lifecycle Ketat (11.15 & 11.18):** Hanya aktivitas `W_Assess Potential Fraud` dengan `lifecycle:transition == "complete"` (dinormalisasi *lowercase*) yang dihitung. Untuk 11.18, nilai `org:resource` kosong dieliminasi dan tidak dianggap sebagai satu resource yang sama.
-6. **Eventually Follows (11.22):** Pola `O_Cancelled` diikuti `O_Accepted` dievaluasi pada level *trace* terurut deterministik berdasarkan indeks $i < j$.
+Setelah jendela **Process Mining Studio** terbuka:
+1. Klik **Import XES** di pojok kiri atas untuk memilih berkas `.xes` atau `.xes.gz`.
+2. Tinjau **Process Map (DFG)** dan statistik kasus pada halaman **Overview & Status Log**.
+3. Gunakan **Filter Builder (Disco)** untuk menyaring sublog atau mengekspor berkas XES baru, **Case Explorer** untuk mengaudit jejak kasus, serta **Process Discovery** dan **Perbandingan 3 Algoritma** untuk membuat serta mengevaluasi model Petri Net.
