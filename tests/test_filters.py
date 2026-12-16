@@ -534,6 +534,27 @@ def test_filter_builder_section_a_ui_tabs_and_dialog(tmp_path: Path) -> None:
     assert isinstance(r_var, VariantFilterRule)
     assert r_var.top_k == 1
 
+    # Regression test: Timeframe Filter from QComboBox.currentData() must coerce StrEnum cleanly
+    dlg_tf = AddFilterDialog(ds)
+    dlg_tf.show()
+    dlg_tf.combo_type.setCurrentIndex(4)  # Timeframe Filter
+    app.processEvents()
+    assert dlg_tf.stack.currentIndex() == 4
+    assert dlg_tf.page_timeframe.isVisible() is True
+    assert dlg_tf.dt_start.isVisible() is True
+    assert dlg_tf.dt_end.isVisible() is True
+    dlg_tf._on_apply_clicked()
+    r_tf = dlg_tf.get_rule()
+    assert isinstance(r_tf, TimeframeFilterRule)
+    assert isinstance(r_tf.timeframe_mode, TimeframeMode)
+    assert isinstance(r_tf.timezone_mode, TimeframeTimezoneMode)
+    assert "Timeframe" in r_tf.describe()
+
+    page._rules.append(r_tf)
+    page._reapply_filters()
+    assert page.table_model.rowCount() >= 1
+
+    dlg_tf.close()
     dlg_prefix.close()
     dlg_var.close()
     page.close()

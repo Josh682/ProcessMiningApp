@@ -118,11 +118,15 @@ class AttributeFilterRule(BaseFilterRule):
         min_value: float | None = None,
         max_value: float | None = None,
     ) -> None:
-        super().__init__(filter_type=FilterType.ATTRIBUTE, mode=mode, is_enabled=is_enabled)
+        super().__init__(
+            filter_type=FilterType.ATTRIBUTE,
+            mode=FilterMode(mode),
+            is_enabled=is_enabled,
+        )
         self.attribute_name = attribute_name
         self.selected_values = tuple(selected_values)
-        self.filter_scope = filter_scope
-        self.match_mode = match_mode
+        self.filter_scope = FilterScope(filter_scope)
+        self.match_mode = AttributeMatchMode(match_mode)
         self.value_prefix = value_prefix
         self.min_value = min_value
         self.max_value = max_value
@@ -162,7 +166,11 @@ class EndpointsFilterRule(BaseFilterRule):
         mode: FilterMode = FilterMode.KEEP_CASES,
         is_enabled: bool = True,
     ) -> None:
-        super().__init__(filter_type=FilterType.ENDPOINTS, mode=mode, is_enabled=is_enabled)
+        super().__init__(
+            filter_type=FilterType.ENDPOINTS,
+            mode=FilterMode(mode),
+            is_enabled=is_enabled,
+        )
         self.start_activities = tuple(start_activities)
         self.end_activities = tuple(end_activities)
 
@@ -190,7 +198,9 @@ class PerformanceFilterRule(BaseFilterRule):
         mode: FilterMode = FilterMode.KEEP_CASES,
         is_enabled: bool = True,
     ) -> None:
-        super().__init__(filter_type=FilterType.PERFORMANCE, mode=mode, is_enabled=is_enabled)
+        super().__init__(
+            filter_type=FilterType.PERFORMANCE, mode=FilterMode(mode), is_enabled=is_enabled
+        )
         self.min_days = max(0.0, float(min_days))
         self.max_days = float(max_days)
 
@@ -217,10 +227,14 @@ class FollowerFilterRule(BaseFilterRule):
         mode: FilterMode = FilterMode.KEEP_CASES,
         is_enabled: bool = True,
     ) -> None:
-        super().__init__(filter_type=FilterType.FOLLOWER, mode=mode, is_enabled=is_enabled)
+        super().__init__(
+            filter_type=FilterType.FOLLOWER,
+            mode=FilterMode(mode),
+            is_enabled=is_enabled,
+        )
         self.source_activity = source_activity
         self.target_activity = target_activity
-        self.follower_type = follower_type
+        self.follower_type = FollowerType(follower_type)
 
     def describe(self) -> str:
         action = "Keep" if self.mode == FilterMode.KEEP_CASES else "Drop"
@@ -250,11 +264,13 @@ class TimeframeFilterRule(BaseFilterRule):
         is_enabled: bool = True,
         timezone_mode: TimeframeTimezoneMode = TimeframeTimezoneMode.UTC,
     ) -> None:
-        super().__init__(filter_type=FilterType.TIMEFRAME, mode=mode, is_enabled=is_enabled)
+        super().__init__(
+            filter_type=FilterType.TIMEFRAME, mode=FilterMode(mode), is_enabled=is_enabled
+        )
         self.start_time_utc = start_time_utc
         self.end_time_utc = end_time_utc
-        self.timeframe_mode = timeframe_mode
-        self.timezone_mode = timezone_mode
+        self.timeframe_mode = TimeframeMode(timeframe_mode)
+        self.timezone_mode = TimeframeTimezoneMode(timezone_mode)
 
     def describe(self) -> str:
         action = "Keep" if self.mode == FilterMode.KEEP_CASES else "Drop"
@@ -283,10 +299,14 @@ class VariantFilterRule(BaseFilterRule):
         mode: FilterMode = FilterMode.KEEP_CASES,
         is_enabled: bool = True,
     ) -> None:
-        super().__init__(filter_type=FilterType.VARIANT, mode=mode, is_enabled=is_enabled)
+        super().__init__(
+            filter_type=FilterType.VARIANT,
+            mode=FilterMode(mode),
+            is_enabled=is_enabled,
+        )
         self.top_k = max(1, int(top_k))
         self.selected_variants = tuple(selected_variants)
-        self.variant_match_mode = variant_match_mode
+        self.variant_match_mode = VariantMatchMode(variant_match_mode)
 
     def describe(self) -> str:
         action = "Keep" if self.mode == FilterMode.KEEP_CASES else "Drop"

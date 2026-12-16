@@ -398,12 +398,24 @@ class FilterBuilderPage(QWidget):
             )
             return
 
-        dialog = AddFilterDialog(self._dataset, self)
-        if dialog.exec():
-            rule = dialog.get_rule()
-            if rule is not None:
-                self._rules.append(rule)
-                self._reapply_filters()
+        try:
+            dialog = AddFilterDialog(self._dataset, self)
+            if dialog.exec():
+                rule = dialog.get_rule()
+                if rule is not None:
+                    self._rules.append(rule)
+                    try:
+                        self._reapply_filters()
+                    except Exception:
+                        self._rules.pop()
+                        self._reapply_filters()
+                        raise
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(
+                self,
+                "Gagal Menerapkan Filter",
+                f"Terjadi kesalahan saat membuka atau menerapkan filter:\n\n{exc}",
+            )
 
     def _on_reset_all_clicked(self) -> None:
         if not self._rules:

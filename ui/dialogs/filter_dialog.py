@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pandas as pd
-from PySide6.QtCore import QDateTime, Qt
+from PySide6.QtCore import QDate, QDateTime, Qt, QTime
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -53,8 +53,8 @@ class AddFilterDialog(QDialog):
     def __init__(self, dataset: LoadedDataset, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Tambah Filter ala Fluxicon Disco")
-        self.setMinimumSize(600, 560)
-        self.resize(650, 610)
+        self.setMinimumSize(560, 480)
+        self.resize(640, 580)
 
         self._dataset = dataset
         self._created_rule: BaseFilterRule | None = None
@@ -610,37 +610,38 @@ class AddFilterDialog(QDialog):
         raw_df = self._dataset.raw_df
         if raw_df.empty:
             return
-        tz_mode = self.combo_tz_mode.currentData()
-        utc_ts = pd.to_datetime(raw_df["time:timestamp"], utc=True)
+        tz_data = self.combo_tz_mode.currentData()
+        tz_mode = (
+            TimeframeTimezoneMode(str(tz_data))
+            if tz_data is not None
+            else TimeframeTimezoneMode.ORIGINAL_LOCAL
+        )
+        min_dt = self._dataset.overview.start_time_utc
+        max_dt = self._dataset.overview.end_time_utc
+
         if tz_mode == TimeframeTimezoneMode.ORIGINAL_LOCAL and "_orig_tz_offset_min" in raw_df:
+            utc_ts = pd.to_datetime(raw_df["time:timestamp"], utc=True, errors="coerce")
             offset_td = pd.to_timedelta(
                 raw_df["_orig_tz_offset_min"].fillna(0).astype("int64"), unit="m"
             )
-            local_ts = utc_ts.dt.tz_localize(None) + offset_td
-            min_dt = local_ts.min().to_pydatetime()
-            max_dt = local_ts.max().to_pydatetime()
-        else:
-            min_dt = self._dataset.overview.start_time_utc
-            max_dt = self._dataset.overview.end_time_utc
+            local_ts = (utc_ts.dt.tz_localize(None) + offset_td).dropna()
+            if not local_ts.empty:
+                min_dt = local_ts.min().to_pydatetime()
+                max_dt = local_ts.max().to_pydatetime()
+
+        if min_dt > max_dt:
+            min_dt, max_dt = max_dt, min_dt
 
         self.dt_start.setDateTime(
             QDateTime(
-                min_dt.year,
-                min_dt.month,
-                min_dt.day,
-                min_dt.hour,
-                min_dt.minute,
-                min_dt.second,
+                QDate(min_dt.year, min_dt.month, min_dt.day),
+                QTime(min_dt.hour, min_dt.minute, min_dt.second),
             )
         )
         self.dt_end.setDateTime(
             QDateTime(
-                max_dt.year,
-                max_dt.month,
-                max_dt.day,
-                max_dt.hour,
-                max_dt.minute,
-                max_dt.second,
+                QDate(max_dt.year, max_dt.month, max_dt.day),
+                QTime(max_dt.hour, max_dt.minute, max_dt.second),
             )
         )
 
@@ -786,8 +787,8 @@ class AddFilterDialog(QDialog):
 
         if type_idx == 0:  # Attribute Filter
             attr_col = str(self.combo_attr_name.currentData())
-            scope = self.combo_attr_scope.currentData()
-            match_mode = self.combo_attr_match_mode.currentData()
+            scope = FilterScope(str(self.combo_attr_scope.currentData()))
+            match_mode = AttributeMatchMode(str(self.combo_attr_match_mode.currentData()))
 
             if match_mode == AttributeMatchMode.PREFIX:
                 prefix = self.edit_attr_prefix.text().strip()
@@ -880,7 +881,7 @@ class AddFilterDialog(QDialog):
         elif type_idx == 3:  # Follower Filter
             src = self.combo_source_act.currentText()
             tgt = self.combo_target_act.currentText()
-            rel_type = self.combo_rel_type.currentData()
+            rel_type = FollowerType(str(self.combo_rel_type.currentData()))
             self._created_rule = FollowerFilterRule(
                 source_activity=src,
                 target_activity=tgt,
@@ -917,8 +918,8 @@ class AddFilterDialog(QDialog):
                     "Waktu mulai tidak boleh lebih besar dari waktu selesai.",
                 )
                 return
-            time_mode = self.combo_time_mode.currentData()
-            tz_mode = self.combo_tz_mode.currentData()
+            time_mode = TimeframeMode(str(self.combo_time_mode.currentData()))
+            tz_mode = TimeframeTimezoneMode(str(self.combo_tz_mode.currentData()))
             self._created_rule = TimeframeFilterRule(
                 start_time_utc=st,
                 end_time_utc=et,
@@ -928,7 +929,7 @@ class AddFilterDialog(QDialog):
             )
 
         elif type_idx == 5:  # Variant Filter
-            v_mode = self.combo_variant_mode.currentData()
+            v_mode = VariantMatchMode(str(self.combo_variant_mode.currentData()))
             if v_mode == VariantMatchMode.TOP_K:
                 self._created_rule = VariantFilterRule(
                     top_k=int(self.spin_variant_top_k.value()),
