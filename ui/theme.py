@@ -1,4 +1,4 @@
-"""Theme and styling configuration for BPIC17 Event Log Analyzer.
+"""Theme and styling configuration for Process Mining Studio.
 
 Enforces a high-contrast light theme across all platforms (macOS, Windows, Linux)
 regardless of the host operating system's dark/light mode setting.
@@ -173,6 +173,64 @@ QToolTip {{
     padding: 4px 8px;
     border-radius: 4px;
     font-size: 12px;
+}}
+
+/* Tabs */
+QTabWidget::pane {{
+    border: 1px solid {COLOR_BORDER_SUBTLE};
+    border-radius: 6px;
+    background-color: {COLOR_BG_APP};
+    top: -1px;
+}}
+
+QTabBar::tab {{
+    background-color: {COLOR_BG_HEADER};
+    color: {COLOR_TEXT_SECONDARY};
+    border: 1px solid {COLOR_BORDER_SUBTLE};
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 6px 14px;
+    margin-right: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+}}
+
+QTabBar::tab:selected {{
+    background-color: {COLOR_BG_CARD};
+    color: {COLOR_PRIMARY};
+    border-color: {COLOR_BORDER_STRONG};
+}}
+
+QTabBar::tab:hover:!selected {{
+    background-color: #E2E8F0;
+    color: {COLOR_TEXT_PRIMARY};
+}}
+
+/* Sliders (Disco Detail Sliders) */
+QSlider::groove:horizontal {{
+    height: 6px;
+    background: {COLOR_BORDER_SUBTLE};
+    border-radius: 3px;
+}}
+
+QSlider::sub-page:horizontal {{
+    background: {COLOR_PRIMARY};
+    border-radius: 3px;
+}}
+
+QSlider::handle:horizontal {{
+    background: {COLOR_BG_CARD};
+    border: 2px solid {COLOR_PRIMARY};
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 8px;
+}}
+
+QSlider::handle:horizontal:disabled {{
+    background: {COLOR_BG_HEADER};
+    border-color: {COLOR_BORDER_STRONG};
 }}
 """
 

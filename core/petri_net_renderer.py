@@ -303,10 +303,14 @@ def render_petri_net_assets(
         ) from exc
 
 
-def export_petri_net_image(image_bytes: bytes, output_path: str | Path) -> Path:
+def export_graph_image(
+    image_bytes: bytes,
+    output_path: str | Path,
+    empty_error_message: str = "Tidak ada data gambar grafik yang siap diekspor.",
+) -> Path:
     """Atomically export rendered SVG or PNG bytes to disk."""
     if not image_bytes:
-        raise PetriNetRenderError("Tidak ada data gambar Petri net yang siap diekspor.")
+        raise PetriNetRenderError(empty_error_message)
 
     target_path = Path(output_path).resolve()
     temp_path = target_path.with_name(f"{target_path.name}.tmp")
@@ -323,3 +327,12 @@ def export_petri_net_image(image_bytes: bytes, output_path: str | Path) -> Path:
         raise CSVExportIOError(target_path, detail=str(exc)) from exc
 
     return target_path
+
+
+def export_petri_net_image(image_bytes: bytes, output_path: str | Path) -> Path:
+    """Atomically export rendered Petri net SVG or PNG bytes to disk."""
+    return export_graph_image(
+        image_bytes,
+        output_path,
+        empty_error_message="Tidak ada data gambar Petri net yang siap diekspor.",
+    )
